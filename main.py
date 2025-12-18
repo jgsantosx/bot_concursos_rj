@@ -4,6 +4,7 @@ import asyncio
 import html
 import json
 import traceback
+import requests  # <--- NOVA IMPORTAÇÃO NECESSÁRIA
 from datetime import datetime
 from dotenv import load_dotenv
 from telegram import Update
@@ -27,7 +28,7 @@ logging.getLogger("httpx").setLevel(logging.WARNING)
 # --- 🧠 MEMÓRIA DINÂMICA ---
 CONFIG_GLOBAL = {
     "salario_minimo": SALARIO_MINIMO,
-    "pausado": False,  # <--- AGORA INICIA LIGADO (FALSE)
+    "pausado": False, 
     "tempo_espera": 40,
     "areas_interesse": [],
     "ultima_verificacao": "Nunca",
@@ -86,6 +87,18 @@ async def enviar_pacote_telegram(context, lista_vagas):
             await context.bot.send_message(chat_id=chat_id, text=texto, parse_mode="HTML", disable_web_page_preview=True)
         except Exception as e:
             print(f"Erro ao enviar para {chat_id}: {e}")
+
+# --- 💓 NOVO: AUTO-PING (ANTI-SONECA) ---
+async def auto_ping(context: ContextTypes.DEFAULT_TYPE):
+    """O bot acessa o próprio site para garantir que o Render não o desligue."""
+    # URL identificada nos seus logs anteriores
+    url = "https://bot-concursos-rj.onrender.com" 
+    try:
+        # Faz uma requisição real para o servidor web do bot
+        response = requests.get(url, timeout=10)
+        print(f"💓 Auto-Ping: Mantendo servidor acordado (Status: {response.status_code})")
+    except Exception as e:
+        print(f"💓 Auto-Ping falhou (Bot pode dormir se não houver tráfego): {e}")
 
 # --- COMANDOS ---
 async def start(update: Update, context: ContextTypes.DEFAULT_TYPE):
@@ -156,14 +169,11 @@ async def continuar_bot(update: Update, context: ContextTypes.DEFAULT_TYPE):
     CONFIG_GLOBAL['pausado'] = False
     await update.message.reply_text("🟢 Automático ligado.", parse_mode="HTML")
 
-# --- MUDANÇA CRÍTICA AQUI (FIX BACKGROUND) ---
 async def comando_buscar_agora(update: Update, context: ContextTypes.DEFAULT_TYPE):
     if update.effective_chat.id != MEU_CHAT_ID: return
     
-    # Avisa e libera o chat
     await update.message.reply_text("🔎 <b>Iniciando busca em segundo plano...</b>\n<i>(Pode usar /pausar a qualquer momento)</i>", parse_mode="HTML")
     
-    # Cria uma tarefa paralela (Isso permite que o bot continue "ouvindo" novos comandos)
     context.application.create_task(core_tarefa_vagas(context))
 
 # --- MOTOR PRINCIPAL ---
@@ -195,7 +205,7 @@ async def core_tarefa_vagas(context: ContextTypes.DEFAULT_TYPE):
 
             for i, vaga in enumerate(vagas_candidatas[:total_analise]):
                 
-                # CHECK 1: ANTES DE COMEÇAR
+                # CHECK 1
                 if CONFIG_GLOBAL['pausado']:
                     print("✋ Parando ciclo imediatamente (Comando Pausar).")
                     break
@@ -233,7 +243,7 @@ async def core_tarefa_vagas(context: ContextTypes.DEFAULT_TYPE):
                     print(f"      ⏳ Esperando {tempo}s...")
                     await asyncio.sleep(tempo)
                     
-                    # CHECK 2: DEPOIS DE ACORDAR (CRUCIAL!)
+                    # CHECK 2
                     if CONFIG_GLOBAL['pausado']:
                         print("✋ Parada detectada após espera.")
                         break
@@ -274,8 +284,13 @@ if __name__ == '__main__':
     application.add_handler(CommandHandler('limpar_areas', limpar_areas))
     
     job_queue = application.job_queue
+    
+    # Tarefa de Vagas (A cada X horas)
     segundos = INTERVALO_HORAS * 3600
     job_queue.run_repeating(job_verificar_vagas, interval=segundos, first=segundos)
     
-    print("🤖 Bot V6.1 (Async Fix + Auto Start) Iniciado.")
+    # --- NOVO: TAREFA DE AUTO-PING (A cada 10 minutos / 600 segundos) ---
+    job_queue.run_repeating(auto_ping, interval=600, first=10)
+    
+    print("🤖 Bot V6.2 (Com Auto-Ping e Buffer) Iniciado.")
     application.run_polling()
