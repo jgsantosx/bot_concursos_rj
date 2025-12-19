@@ -3,6 +3,10 @@ __pycache__/
 dados/
 venv/
 .vscode/
-.vagas_enviadas.json
-.log
-.bot_log.txt
+
+# Arquivos de dados e logs (sem o ponto no começo do nome)
+vagas_enviadas.json
+*.json
+*.log
+bot_log.txt
+logs/
