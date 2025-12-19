@@ -4,3 +4,5 @@ dados/
 venv/
 .vscode/
 .vagas_enviadas.json
+.log
+.bot_log.txt
