@@ -3,3 +3,4 @@ __pycache__/
 dados/
 venv/
 .vscode/
+.vagas_enviadas.json
