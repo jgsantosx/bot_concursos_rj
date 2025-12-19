@@ -4,13 +4,13 @@ import asyncio
 import html
 import json
 import traceback
-import requests  # <--- NOVA IMPORTAÇÃO NECESSÁRIA
+import requests
 from datetime import datetime
 from dotenv import load_dotenv
 from telegram import Update
 from telegram.constants import ParseMode
 from telegram.ext import ApplicationBuilder, ContextTypes, CommandHandler
-from keep_alive import keep_alive  # Importa o truque para manter vivo
+from keep_alive import keep_alive
 
 # Importações dos seus módulos
 from src.scraper import buscar_vagas, extrair_texto_da_pagina 
@@ -29,7 +29,9 @@ logging.getLogger("httpx").setLevel(logging.WARNING)
 CONFIG_GLOBAL = {
     "salario_minimo": SALARIO_MINIMO,
     "pausado": False, 
-    "tempo_espera": 40,
+    # MUDANÇA AQUI: 5 segundos é o "Sweet Spot".
+    # Garante +- 12 requisições por minuto (o limite é 15).
+    "tempo_espera": 5, 
     "areas_interesse": [],
     "ultima_verificacao": "Nunca",
     "lista_admins": [MEU_CHAT_ID] 
@@ -88,13 +90,12 @@ async def enviar_pacote_telegram(context, lista_vagas):
         except Exception as e:
             print(f"Erro ao enviar para {chat_id}: {e}")
 
-# --- 💓 NOVO: AUTO-PING (ANTI-SONECA) ---
+# --- 💓 AUTO-PING (ANTI-SONECA) ---
 async def auto_ping(context: ContextTypes.DEFAULT_TYPE):
     """O bot acessa o próprio site para garantir que o Render não o desligue."""
-    # URL identificada nos seus logs anteriores
-    url = "https://bot-concursos-rj.onrender.com" 
+    # Tenta pegar a URL do Render via variável de ambiente ou usa a fixa
+    url = os.getenv("RENDER_EXTERNAL_URL", "https://bot-concursos-rj.onrender.com")
     try:
-        # Faz uma requisição real para o servidor web do bot
         response = requests.get(url, timeout=10)
         print(f"💓 Auto-Ping: Mantendo servidor acordado (Status: {response.status_code})")
     except Exception as e:
@@ -103,7 +104,7 @@ async def auto_ping(context: ContextTypes.DEFAULT_TYPE):
 # --- COMANDOS ---
 async def start(update: Update, context: ContextTypes.DEFAULT_TYPE):
     if update.effective_chat.id != MEU_CHAT_ID: return
-    await update.message.reply_text("🤖 <b>BOT ONLINE (NUVEM ☁️)</b>\nEstou rodando 24/7.\nSe eu falhar, te avisarei aqui.", parse_mode="HTML")
+    await update.message.reply_text("🤖 <b>BOT ONLINE (V6.2)</b>\nEstou rodando com proteção de Rate Limit (Google AI).", parse_mode="HTML")
 
 async def ajuda(update: Update, context: ContextTypes.DEFAULT_TYPE):
     if update.effective_chat.id != MEU_CHAT_ID: return
@@ -114,10 +115,10 @@ async def ajuda(update: Update, context: ContextTypes.DEFAULT_TYPE):
         "🔸 <code>/areas ti, adm</code>\n"
         "🔸 <code>/limpar_areas</code>\n\n"
         "⚙️ <b>Controle:</b>\n"
-        "🔹 <code>/buscar</code> (Manual - Background)\n"
-        "🔹 <code>/continuar</code> (Auto)\n"
-        "🔹 <code>/pausar</code> (Stop Imediato)\n"
-        "🔹 <code>/config</code> (Status Completo)"
+        "🔹 <code>/buscar</code> (Forçar busca agora)\n"
+        "🔹 <code>/continuar</code> (Ligar Auto)\n"
+        "🔹 <code>/pausar</code> (Parar)\n"
+        "🔹 <code>/config</code> (Ver Status)"
     )
     await update.message.reply_text(msg, parse_mode="HTML")
 
@@ -132,6 +133,7 @@ async def ver_config(update: Update, context: ContextTypes.DEFAULT_TYPE):
         f"📡 <b>Estado:</b> {status_bot}\n"
         f"🕒 <b>Última Busca:</b> {CONFIG_GLOBAL['ultima_verificacao']}\n"
         f"💰 <b>Filtro R$:</b> {CONFIG_GLOBAL['salario_minimo']:.2f}\n"
+        f"⏱️ <b>Delay IA:</b> {CONFIG_GLOBAL['tempo_espera']}s\n"
         f"🎯 <b>Filtro Área:</b> {areas_txt}"
     )
     await update.message.reply_text(msg, parse_mode="HTML")
@@ -162,18 +164,18 @@ async def definir_salario(update: Update, context: ContextTypes.DEFAULT_TYPE):
 async def pausar_bot(update: Update, context: ContextTypes.DEFAULT_TYPE):
     if update.effective_chat.id != MEU_CHAT_ID: return
     CONFIG_GLOBAL['pausado'] = True
-    await update.message.reply_text("🛑 <b>COMANDO RECEBIDO!</b>\nO bot vai parar assim que terminar a análise atual.", parse_mode="HTML")
+    await update.message.reply_text("🛑 <b>PAUSADO!</b>\nO bot vai parar após a análise atual.", parse_mode="HTML")
 
 async def continuar_bot(update: Update, context: ContextTypes.DEFAULT_TYPE):
     if update.effective_chat.id != MEU_CHAT_ID: return
     CONFIG_GLOBAL['pausado'] = False
-    await update.message.reply_text("🟢 Automático ligado.", parse_mode="HTML")
+    await update.message.reply_text("🟢 <b>RETOMADO!</b>\nBuscas automáticas reativadas.", parse_mode="HTML")
 
 async def comando_buscar_agora(update: Update, context: ContextTypes.DEFAULT_TYPE):
     if update.effective_chat.id != MEU_CHAT_ID: return
     
-    await update.message.reply_text("🔎 <b>Iniciando busca em segundo plano...</b>\n<i>(Pode usar /pausar a qualquer momento)</i>", parse_mode="HTML")
-    
+    await update.message.reply_text("🔎 <b>Iniciando busca manual...</b>", parse_mode="HTML")
+    # Cria uma tarefa assíncrona para não travar o bot
     context.application.create_task(core_tarefa_vagas(context))
 
 # --- MOTOR PRINCIPAL ---
@@ -193,6 +195,7 @@ async def core_tarefa_vagas(context: ContextTypes.DEFAULT_TYPE):
         todas_vagas = buscar_vagas()
         links_ja_enviados = carregar_historico()
         
+        # Filtra apenas o que não está no histórico
         vagas_candidatas = [v for v in todas_vagas if v['link'] not in links_ja_enviados]
         
         if vagas_candidatas:
@@ -205,15 +208,16 @@ async def core_tarefa_vagas(context: ContextTypes.DEFAULT_TYPE):
 
             for i, vaga in enumerate(vagas_candidatas[:total_analise]):
                 
-                # CHECK 1
+                # TRAVA DE SEGURANÇA (PAUSA IMEDIATA)
                 if CONFIG_GLOBAL['pausado']:
-                    print("✋ Parando ciclo imediatamente (Comando Pausar).")
+                    print("✋ Parando ciclo (Pausado pelo usuário).")
                     break
 
                 print(f"   🤖 ({i+1}/{total_analise}): {vaga['titulo']}...")
                 texto_pagina = extrair_texto_da_pagina(vaga['link'])
                 
                 if texto_pagina:
+                    # >>> AQUI OCORRE A CHAMADA PARA A IA <<<
                     dados_ia = analisar_edital_com_ia(texto_pagina, CONFIG_GLOBAL['areas_interesse'])
                     
                     salario_ia = dados_ia.get("salario_valor", 0)
@@ -231,23 +235,24 @@ async def core_tarefa_vagas(context: ContextTypes.DEFAULT_TYPE):
                     vaga['analise'] = {"resumo": "Erro leitura", "salario_valor": 0}
                     buffer_envio.append(vaga)
 
+                # Salva no histórico para não analisar de novo
                 salvar_no_historico(vaga['link'])
                 
+                # Envio em lotes (para não floodar o Telegram)
                 if len(buffer_envio) >= TAMANHO_DO_LOTE:
                     print(f"📦 Enviando lote de {TAMANHO_DO_LOTE} vagas...")
                     await enviar_pacote_telegram(context, buffer_envio)
                     buffer_envio = [] 
                 
-                tempo = CONFIG_GLOBAL['tempo_espera']
+                # --- O FREIO ANTI-BLOQUEIO DO GOOGLE ---
+                tempo = CONFIG_GLOBAL['tempo_espera'] # Agora é 5 segundos
                 if i < total_analise - 1:
-                    print(f"      ⏳ Esperando {tempo}s...")
+                    print(f"      ⏳ Esperando {tempo}s (Rate Limit)...")
+                    # Usamos asyncio.sleep ao invés de time.sleep
+                    # Isso permite que o bot continue lendo comandos do Telegram enquanto espera
                     await asyncio.sleep(tempo)
                     
-                    # CHECK 2
-                    if CONFIG_GLOBAL['pausado']:
-                        print("✋ Parada detectada após espera.")
-                        break
-
+            # Envia o resto que sobrou no buffer
             if buffer_envio:
                 print(f"📦 Enviando sobras ({len(buffer_envio)} vagas)...")
                 await enviar_pacote_telegram(context, buffer_envio)
@@ -261,7 +266,8 @@ async def core_tarefa_vagas(context: ContextTypes.DEFAULT_TYPE):
     except Exception as e:
         registrar_log(f"Erro Crítico: {e}", "CRÍTICO")
         print(f"ERRO: {e}")
-        raise e 
+        # Não damos raise aqui para não derrubar o bot todo, apenas logamos
+        pass
 
 # --- INICIALIZAÇÃO ---
 if __name__ == '__main__':
@@ -271,11 +277,11 @@ if __name__ == '__main__':
     
     application.add_error_handler(error_handler)
     
+    # Comandos
     application.add_handler(CommandHandler('start', start))
     application.add_handler(CommandHandler('buscar', comando_buscar_agora))
     application.add_handler(CommandHandler('ajuda', ajuda))
     application.add_handler(CommandHandler('help', ajuda))
-    application.add_handler(CommandHandler('comandos', ajuda))
     application.add_handler(CommandHandler('salario', definir_salario))
     application.add_handler(CommandHandler('pausar', pausar_bot))
     application.add_handler(CommandHandler('continuar', continuar_bot))
@@ -285,12 +291,18 @@ if __name__ == '__main__':
     
     job_queue = application.job_queue
     
-    # Tarefa de Vagas (A cada X horas)
+    # Tarefa de Vagas (Busca principal)
     segundos = INTERVALO_HORAS * 3600
     job_queue.run_repeating(job_verificar_vagas, interval=segundos, first=segundos)
     
-    # --- NOVO: TAREFA DE AUTO-PING (A cada 10 minutos / 600 segundos) ---
+    # Tarefa de Auto-Ping (A cada 10 min)
     job_queue.run_repeating(auto_ping, interval=600, first=10)
     
-    print("🤖 Bot V6.2 (Com Auto-Ping e Buffer) Iniciado.")
-    application.run_polling()
+    print("🤖 Bot V6.2 Iniciado (Rate Limit: 5s).")
+    
+    try:
+        application.run_polling()
+    except KeyboardInterrupt:
+        print("\n🛑 Bot desligado manualmente.")
+    except Exception as e:
+        print(f"\n❌ Erro fatal: {e}")
