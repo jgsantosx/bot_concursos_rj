@@ -1,1 +1,1 @@
-[![Documentação](https://img.shields.io/badge/PDF-Documentação_Técnica-blue?style=for-the-badge&logo=adobeacrobatreader)]([COLE_SEU_LINK_AQUI](https://github.com/jgsantosx/bot_concursos_rj/blob/main/Documentacao_Bot_Concursos.pdf))
+[![Documentação](https://img.shields.io/badge/PDF-Documentação_Técnica-blue?style=for-the-badge&logo=adobeacrobatreader)](https://github.com/jgsantosx/bot_concursos_rj/blob/main/Documentacao_Bot_Concursos.pdf)
