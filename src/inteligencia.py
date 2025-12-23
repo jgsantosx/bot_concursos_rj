@@ -12,11 +12,20 @@ urllib3.disable_warnings(urllib3.exceptions.InsecureRequestWarning)
 
 def analisar_edital_com_ia(texto_do_site, areas_interesse=None):
     """
-    Analisa o edital buscando salário, áreas e DATAS IMPORTANTES.
+    Analisa o edital buscando salário, áreas, DATAS, BENEFÍCIOS e LINK DE INSCRIÇÃO.
     """
+    # Estrutura padrão de retorno em caso de erro (para não quebrar o bot)
+    erro_padrao = {
+        "salario_valor": 0, 
+        "resumo": "Erro: Sem análise IA", 
+        "tem_match_area": False,
+        "beneficios": "Não analisado",
+        "link_inscricao": None
+    }
+
     if not CHAVE:
-        # Retorna match_area False por segurança se não tiver chave
-        return {"salario_valor": 0, "resumo": "Erro: Sem chave API", "tem_match_area": False}
+        erro_padrao["resumo"] = "Erro: Sem chave API"
+        return erro_padrao
 
     # Configuração do filtro de áreas
     filtro_ativado = False
@@ -27,44 +36,48 @@ def analisar_edital_com_ia(texto_do_site, areas_interesse=None):
 
     registrar_log(f"IA analisando. Filtro: {texto_areas}", "IA")
 
-    # Mudei para o modelo 1.5 Flash (Mais rápido e barato/gratuito)
+    # --- CORREÇÃO DO NOME DO MODELO ---
+    # Este é o nome oficial que funciona. Não altere.
     NOME_MODELO = "gemini-flash-latest" 
+    
     url = f"https://generativelanguage.googleapis.com/v1beta/models/{NOME_MODELO}:generateContent?key={CHAVE}"
 
     # --- PROMPT ---
     prompt_texto = f"""
-    Atue como um recrutador. Analise o texto da vaga.
+    Atue como um recrutador experiente. Analise o texto da vaga abaixo.
     
     1. FILTRO DE ÁREA: O cliente quer apenas: [{texto_areas}].
        - Se for "Qualquer área", match = true.
-       - Se houver lista, a vaga tem que ser relacionada a ela para match = true.
+       - Se houver lista, a vaga TEM que ser relacionada para match = true.
     
-    2. EXTRAÇÃO DE DADOS:
+    2. EXTRAÇÃO DE DADOS (Seja preciso):
        - Salário: O maior valor base encontrado (float).
-       - Data da Prova: Procure por "prova objetiva", "data da avaliação". Formato: DD/MM/AAAA (ou "A definir").
-       - Fim da Inscrição: Procure por "até", "término", "fim das inscrições". Formato: DD/MM/AAAA.
+       - Data da Prova: Procure por "prova objetiva", "data da avaliação". (DD/MM/AAAA).
+       - Fim da Inscrição: Procure por "até", "término". (DD/MM/AAAA).
+       - BENEFÍCIOS: Procure por auxílio alimentação, refeição, saúde, transporte. Liste resumidamente.
+       - LINK INSCRIÇÃO: Procure URLs explícitas de bancas (ex: fgv.br, cebraspe.org). Se não achar, null.
     
-    Retorne JSON:
+    Retorne APENAS este JSON:
     {{
         "salario_valor": 0.00,
-        "resumo": "Resumo em 100 chars",
-        "nivel": "Médio/Superior/Técnico",
-        "tem_match_area": true/false,
+        "resumo": "Resumo atrativo em 150 caracteres",
+        "tem_match_area": true,
         "data_prova": "DD/MM/AAAA",
-        "fim_inscricao": "DD/MM/AAAA"
+        "fim_inscricao": "DD/MM/AAAA",
+        "beneficios": "VR, VA, Saúde...",
+        "link_inscricao": "https://..."
     }}
     
     Texto da vaga:
-    """ + texto_do_site[:12000] # Limite de caracteres para não travar
+    """ + texto_do_site[:10000] 
 
     payload = {
         "contents": [{"parts": [{"text": prompt_texto}]}],
         "generationConfig": {"response_mime_type": "application/json"}
     }
 
-    # Lógica de Retry (Teimosia)
-    max_tentativas = 3
-    for tentativa in range(1, max_tentativas + 1):
+    # Lógica de Retry (Teimosia Inteligente)
+    for tentativa in range(1, 4):
         try:
             response = requests.post(url, json=payload, verify=False, timeout=30)
             
@@ -73,34 +86,31 @@ def analisar_edital_com_ia(texto_do_site, areas_interesse=None):
                 if 'candidates' in resultado_json and resultado_json['candidates']:
                     texto_resposta = resultado_json['candidates'][0]['content']['parts'][0]['text']
                     
-                    # Limpeza extra para garantir que o JSON funcione
+                    # Limpeza do JSON
                     texto_resposta = texto_resposta.replace("```json", "").replace("```", "").strip()
-                    
                     dados = json.loads(texto_resposta)
                     
-                    # Garante que as chaves novas existem
+                    # Garante campos obrigatórios
                     if "tem_match_area" not in dados: dados["tem_match_area"] = True
-                    if "data_prova" not in dados: dados["data_prova"] = "Não informada"
-                    if "fim_inscricao" not in dados: dados["fim_inscricao"] = "Ver edital"
-                        
+                    if "salario_valor" not in dados: dados["salario_valor"] = 0
+                    
                     return dados
-                else:
-                    return {"salario_valor": 0, "resumo": "Sem resposta IA", "tem_match_area": False}
-
+            
+            elif response.status_code == 404:
+                print(f"❌ ERRO 404: O modelo '{NOME_MODELO}' não existe ou a chave API está errada.")
+                return erro_padrao
+            
             elif response.status_code == 429:
-                print(f"      ⛔ Cota Excedida (429). Tentativa {tentativa}. Aguardando 40s...")
-                time.sleep(40)
-                continue # Tenta de novo
+                print(f"⏳ Cota excedida. Aguardando 10s...")
+                time.sleep(10)
+                continue
 
             else:
-                registrar_log(f"Erro API Google ({response.status_code})", "ERRO")
-                # Se der erro 500 (servidor do Google), espera um pouco antes de desistir
+                print(f"⚠️ Erro API: {response.status_code}")
                 time.sleep(2)
-                return {"salario_valor": 0, "resumo": f"Erro API {response.status_code}", "tem_match_area": False}
 
         except Exception as e:
-            # ERRO CORRIGIDO: Agora mostramos qual foi o erro de conexão
-            print(f"      ⚠️ Erro de Conexão: {e}")
-            time.sleep(5)
+            print(f"⚠️ Erro conexão: {e}")
+            time.sleep(2)
     
-    return {"salario_valor": 0, "resumo": "Falha conexão", "tem_match_area": False}
+    return erro_padrao

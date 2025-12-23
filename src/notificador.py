@@ -7,41 +7,88 @@ from src.logger import registrar_log
 # Carrega as variáveis do .env
 load_dotenv()
 
-# Desativa avisos de SSL (apenas se sua rede tiver bloqueios)
+# Desativa avisos de SSL
 urllib3.disable_warnings(urllib3.exceptions.InsecureRequestWarning)
 
+# Tenta pegar as variaveis com nomes comuns para evitar erro
 TELEGRAM_TOKEN = os.getenv("TELEGRAM_TOKEN")
-CHAT_ID = os.getenv("TELEGRAM_CHAT_ID")
+# Aceita tanto CHAT_ID quanto TELEGRAM_CHAT_ID do seu .env
+CHAT_ID = os.getenv("CHAT_ID") or os.getenv("TELEGRAM_CHAT_ID")
 
-def enviar_notificacao(mensagem):
+def enviar_telegram_formatado(titulo, link_original, dados_ia):
     """
-    Envia a mensagem formatada em HTML para o Telegram.
+    Envia uma mensagem rica com formatação HTML e botões interativos.
+    Recebe o dicionário processado pela IA.
     """
     # 1. Validação inicial
     if not TELEGRAM_TOKEN or not CHAT_ID:
-        msg = "Token ou Chat ID não encontrados no arquivo .env"
+        msg = "ERRO: Token ou Chat ID não configurados no .env"
         print(f"❌ {msg}")
         registrar_log(msg, "ERRO CRÍTICO")
         return
 
+    # 2. Lógica do Botão (Link da Banca vs Link da Notícia)
+    link_botao = dados_ia.get('link_inscricao')
+    texto_botao = "📝 Inscrever-se na Banca"
+    
+    # Se a IA não achou o link da banca, usamos o link da notícia mesmo
+    if not link_botao:
+        link_botao = link_original
+        texto_botao = "🔗 Ler Edital / Notícia"
+
+    # 3. Formatação do Salário (Padrão R$ 1.200,00)
+    valor_float = dados_ia.get('salario_valor', 0)
+    try:
+        # Truque para formatar BRL: inverte ponto e vírgula
+        salario_fmt = f"{valor_float:,.2f}".replace(",", "X").replace(".", ",").replace("X", ".")
+    except:
+        salario_fmt = "0,00"
+
+    # 4. Montagem da Mensagem HTML
+    # O Telegram suporta tags como <b>, <i>, <a href>
+    mensagem = f"""
+<b>🎯 NOVA OPORTUNIDADE ENCONTRADA!</b>
+
+<b>📚 {titulo}</b>
+
+💰 <b>Salário Base:</b> R$ {salario_fmt}
+📅 <b>Data da Prova:</b> {dados_ia.get('data_prova', 'N/A')}
+⏳ <b>Fim das Inscrições:</b> {dados_ia.get('fim_inscricao', 'Ver edital')}
+
+🎁 <b>Benefícios & Auxílios:</b>
+<i>{dados_ia.get('beneficios', 'Não informado')}</i>
+
+🧠 <b>Resumo Rápido:</b>
+{dados_ia.get('resumo', 'Sem resumo disponível.')}
+
+<a href="{link_original}">🔗 Fonte Original</a>
+"""
+
+    # 5. Configuração do Botão Inline
+    keyboard = {
+        "inline_keyboard": [[
+            {"text": texto_botao, "url": link_botao}
+        ]]
+    }
+
     url = f"https://api.telegram.org/bot{TELEGRAM_TOKEN}/sendMessage"
     
-    # 2. Montagem dos dados
-    dados = {
+    payload = {
         "chat_id": CHAT_ID,
         "text": mensagem,
         "parse_mode": "HTML",
-        "disable_web_page_preview": True
+        "disable_web_page_preview": True,
+        "reply_markup": keyboard # Aqui vai o botão
     }
     
     try:
-        # 3. Envio da requisição (com timeout para não travar o bot)
-        response = requests.post(url, data=dados, verify=False, timeout=10)
+        # Envio usando JSON (obrigatório para botões complexos)
+        response = requests.post(url, json=payload, verify=False, timeout=15)
         
         if response.status_code == 200:
-            registrar_log("Notificação enviada com sucesso para o Telegram.", "INFO")
+            registrar_log(f"Notificação enviada: {titulo[:30]}...", "SUCESSO")
         else:
-            msg = f"Telegram recusou envio: {response.text}"
+            msg = f"Telegram recusou envio (Erro {response.status_code}): {response.text}"
             print(f"❌ {msg}")
             registrar_log(msg, "ERRO API")
             
