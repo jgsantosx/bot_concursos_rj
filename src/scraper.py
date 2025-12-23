@@ -100,7 +100,8 @@ def ler_pdf_na_memoria(url_pdf):
 
 def extrair_texto_da_pagina(url):
     """
-    Acessa a página, pega o HTML e PROCURA POR PDFs para ler também.
+    Acessa a página, pega o HTML, procura PDF, lê o PDF e junta tudo num texto só.
+    Retorna apenas uma STRING (texto completo).
     """
     headers = {
         'User-Agent': 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/91.0.4472.124 Safari/537.36'
@@ -141,10 +142,10 @@ def extrair_texto_da_pagina(url):
 
         # 3. Se achou PDF, lê o conteúdo
         if link_edital:
-            print(f"      📄 Edital encontrado! Lendo PDF...")
+            print(f"      📄 Edital encontrado! Extraindo dados para a IA...")
             texto_pdf = ler_pdf_na_memoria(link_edital)
             if texto_pdf:
-                texto_final += f"\n\n--- CONTEÚDO DO EDITAL (PDF) ---\n{texto_pdf}"
+                texto_final += f"\n\n--- CONTEÚDO EXTRAÍDO DO EDITAL (PDF) ---\n{texto_pdf}"
             else:
                 texto_final += "\n(PDF detectado mas não foi possível ler)"
         
