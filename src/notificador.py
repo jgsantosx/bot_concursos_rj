@@ -44,19 +44,28 @@ def enviar_telegram_formatado(titulo, link_original, dados_ia):
     except:
         salario_fmt = "0,00"
 
-    # 4. Montagem da Mensagem HTML
+    # 4. Extração de novos campos (Banca e Datas)
+    inicio = dados_ia.get('inicio_inscricao', 'Ver edital')
+    fim = dados_ia.get('fim_inscricao', 'Ver edital')
+    banca = dados_ia.get('banca_organizadora', 'Não informada')
+
+    # 5. Montagem da Mensagem HTML
     # O Telegram suporta tags como <b>, <i>, <a href>
     mensagem = f"""
 <b>🎯 NOVA OPORTUNIDADE ENCONTRADA!</b>
 
 <b>📚 {titulo}</b>
+🏛️ <b>Banca:</b> {banca}
 
 💰 <b>Salário Base:</b> R$ {salario_fmt}
-📅 <b>Data da Prova:</b> {dados_ia.get('data_prova', 'N/A')}
-⏳ <b>Fim das Inscrições:</b> {dados_ia.get('fim_inscricao', 'Ver edital')}
+
+🗓️ <b>Cronograma:</b>
+🟢 <b>Início:</b> {inicio}
+🔴 <b>Fim:</b> {fim}
+📝 <b>Prova:</b> {dados_ia.get('data_prova', 'A definir')}
 
 🎁 <b>Benefícios & Auxílios:</b>
-<i>{dados_ia.get('beneficios', 'Não informado')}</i>
+<i>{dados_ia.get('beneficios', 'Não informado/Ver edital')}</i>
 
 🧠 <b>Resumo Rápido:</b>
 {dados_ia.get('resumo', 'Sem resumo disponível.')}
@@ -64,7 +73,7 @@ def enviar_telegram_formatado(titulo, link_original, dados_ia):
 <a href="{link_original}">🔗 Fonte Original</a>
 """
 
-    # 5. Configuração do Botão Inline
+    # 6. Configuração do Botão Inline
     keyboard = {
         "inline_keyboard": [[
             {"text": texto_botao, "url": link_botao}

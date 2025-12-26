@@ -81,7 +81,7 @@ def ler_pdf_na_memoria(url_pdf):
             # Abre o arquivo direto da memória (sem salvar no HD)
             with pdfplumber.open(io.BytesIO(response.content)) as pdf:
                 # Limite de páginas para não travar o bot em editais gigantes
-                total_paginas = min(len(pdf.pages), 5) 
+                total_paginas = min(len(pdf.pages), 12)
                 
                 for i in range(total_paginas):
                     page = pdf.pages[i]

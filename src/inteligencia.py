@@ -1,116 +1,105 @@
+import google.generativeai as genai
 import os
 import json
 import time
-import requests
-import urllib3
 from dotenv import load_dotenv
-from src.logger import registrar_log
+from src.logger import registrar_log  # <--- VOLTOU: Importante para seu sistema
 
 load_dotenv()
-CHAVE = os.getenv("GEMINI_API_KEY")
-urllib3.disable_warnings(urllib3.exceptions.InsecureRequestWarning)
 
-def analisar_edital_com_ia(texto_do_site, areas_interesse=None):
+# Configura a API com a biblioteca oficial (Mais estável que requests puro)
+genai.configure(api_key=os.getenv("GEMINI_API_KEY"))
+
+def analisar_edital_com_ia(texto_edital, areas_interesse=[]):
     """
-    Analisa o edital buscando salário, áreas, DATAS, BENEFÍCIOS e LINK DE INSCRIÇÃO.
+    Analisa o texto do edital usando o Gemini 1.5 Flash.
+    Extrai: Salário, Datas (Início/Fim/Prova), Benefícios e Links.
     """
-    # Estrutura padrão de retorno em caso de erro (para não quebrar o bot)
-    erro_padrao = {
-        "salario_valor": 0, 
-        "resumo": "Erro: Sem análise IA", 
-        "tem_match_area": False,
-        "beneficios": "Não analisado",
-        "link_inscricao": None
+    
+    # 1. Estrutura padrão de retorno (Segurança caso tudo falhe)
+    retorno_padrao = {
+        "tem_match_area": True,  # Assume True para não perder vaga por erro
+        "salario_valor": 0,
+        "cargo_principal": "Análise Pendente",
+        "inicio_inscricao": "Ver edital",
+        "fim_inscricao": "Ver edital",
+        "data_prova": "A definir",
+        "beneficios": "Não informado",
+        "banca_organizadora": "Não identificada",
+        "link_inscricao": None,
+        "resumo": "Erro na análise da IA. Verifique o edital manualmente."
     }
 
-    if not CHAVE:
-        erro_padrao["resumo"] = "Erro: Sem chave API"
-        return erro_padrao
+    if not texto_edital:
+        return retorno_padrao
 
-    # Configuração do filtro de áreas
-    filtro_ativado = False
-    texto_areas = "Qualquer área"
-    if areas_interesse and len(areas_interesse) > 0:
-        filtro_ativado = True
-        texto_areas = ", ".join(areas_interesse)
+    # 2. Configuração do Filtro
+    filtros_area = ""
+    texto_log_areas = "Geral"
+    if areas_interesse:
+        filtros_area = f"IMPORTANTE: O usuário só quer vagas destas áreas: {', '.join(areas_interesse)}. Se não for compatível, 'tem_match_area' deve ser false."
+        texto_log_areas = str(areas_interesse)
 
-    registrar_log(f"IA analisando. Filtro: {texto_areas}", "IA")
+    # Loga que a IA vai começar a trabalhar
+    registrar_log(f"Iniciando análise IA. Filtro: {texto_log_areas}", "IA")
 
-    # --- CORREÇÃO DO NOME DO MODELO ---
-    # Este é o nome oficial que funciona. Não altere.
-    NOME_MODELO = "gemini-flash-latest" 
-    
-    url = f"https://generativelanguage.googleapis.com/v1beta/models/{NOME_MODELO}:generateContent?key={CHAVE}"
+    # 3. O Prompt Turbinado (Pede Datas e Benefícios)
+    prompt = f"""
+    Você é um especialista em concursos. Analise o texto extraído (HTML/PDF) abaixo.
 
-    # --- PROMPT ---
-    prompt_texto = f"""
-    Atue como um recrutador experiente. Analise o texto da vaga abaixo.
+    TEXTO:
+    {texto_edital[:60000]} 
+
+    TAREFA: Extrair dados em JSON estrito.
     
-    1. FILTRO DE ÁREA: O cliente quer apenas: [{texto_areas}].
-       - Se for "Qualquer área", match = true.
-       - Se houver lista, a vaga TEM que ser relacionada para match = true.
-    
-    2. EXTRAÇÃO DE DADOS (Seja preciso):
-       - Salário: O maior valor base encontrado (float).
-       - Data da Prova: Procure por "prova objetiva", "data da avaliação". (DD/MM/AAAA).
-       - Fim da Inscrição: Procure por "até", "término". (DD/MM/AAAA).
-       - BENEFÍCIOS: Procure por auxílio alimentação, refeição, saúde, transporte. Liste resumidamente.
-       - LINK INSCRIÇÃO: Procure URLs explícitas de bancas (ex: fgv.br, cebraspe.org). Se não achar, null.
-    
-    Retorne APENAS este JSON:
+    REGRAS:
+    - Salário: Maior valor base (float).
+    - Datas: Formato DD/MM. Procure 'início das inscrições', 'término/fim', 'data da prova'.
+    - Benefícios: Procure explicitamente por: Auxílio Alimentação, Refeição, Transporte, Saúde. Liste resumido.
+    - Link: Procure link da banca (ex: fgv.br, cebraspe.org).
+    - Match: {filtros_area}
+
+    SAÍDA JSON (Respeite as chaves):
     {{
-        "salario_valor": 0.00,
-        "resumo": "Resumo atrativo em 150 caracteres",
         "tem_match_area": true,
-        "data_prova": "DD/MM/AAAA",
-        "fim_inscricao": "DD/MM/AAAA",
-        "beneficios": "VR, VA, Saúde...",
-        "link_inscricao": "https://..."
+        "salario_valor": 0.00,
+        "cargo_principal": "Nome Cargo",
+        "inicio_inscricao": "dd/mm",
+        "fim_inscricao": "dd/mm",
+        "data_prova": "dd/mm",
+        "banca_organizadora": "Nome Banca",
+        "link_inscricao": "url_ou_null",
+        "beneficios": "VR, VA, etc...",
+        "resumo": "Resumo curto (max 3 linhas)."
     }}
-    
-    Texto da vaga:
-    """ + texto_do_site[:10000] 
+    """
 
-    payload = {
-        "contents": [{"parts": [{"text": prompt_texto}]}],
-        "generationConfig": {"response_mime_type": "application/json"}
-    }
+    model = genai.GenerativeModel('gemini-flash-latest')
 
-    # Lógica de Retry (Teimosia Inteligente)
+    # 4. Loop de Tentativas (Teimosia Inteligente)
     for tentativa in range(1, 4):
         try:
-            response = requests.post(url, json=payload, verify=False, timeout=30)
+            # Usando a biblioteca oficial (generation_config força JSON válido)
+            response = model.generate_content(
+                prompt, 
+                generation_config={"response_mime_type": "application/json"}
+            )
             
-            if response.status_code == 200:
-                resultado_json = response.json()
-                if 'candidates' in resultado_json and resultado_json['candidates']:
-                    texto_resposta = resultado_json['candidates'][0]['content']['parts'][0]['text']
-                    
-                    # Limpeza do JSON
-                    texto_resposta = texto_resposta.replace("```json", "").replace("```", "").strip()
-                    dados = json.loads(texto_resposta)
-                    
-                    # Garante campos obrigatórios
-                    if "tem_match_area" not in dados: dados["tem_match_area"] = True
-                    if "salario_valor" not in dados: dados["salario_valor"] = 0
-                    
-                    return dados
-            
-            elif response.status_code == 404:
-                print(f"❌ ERRO 404: O modelo '{NOME_MODELO}' não existe ou a chave API está errada.")
-                return erro_padrao
-            
-            elif response.status_code == 429:
-                print(f"⏳ Cota excedida. Aguardando 10s...")
-                time.sleep(10)
-                continue
-
-            else:
-                print(f"⚠️ Erro API: {response.status_code}")
-                time.sleep(2)
+            if response.text:
+                dados = json.loads(response.text)
+                registrar_log("Análise IA concluída com sucesso.", "IA")
+                return dados
 
         except Exception as e:
-            print(f"⚠️ Erro conexão: {e}")
-            time.sleep(2)
-    
-    return erro_padrao
+            erro_msg = str(e)
+            # Se for erro de cota (429), espera mais
+            if "429" in erro_msg or "Quota" in erro_msg:
+                print(f"⏳ Cota IA excedida. Tentativa {tentativa}/3. Aguardando 10s...")
+                registrar_log("Cota excedida (429). Aguardando...", "AVISO")
+                time.sleep(10)
+            else:
+                print(f"⚠️ Erro IA (Tentativa {tentativa}): {e}")
+                time.sleep(2)
+
+    registrar_log("Falha total na IA após 3 tentativas.", "ERRO")
+    return retorno_padrao
