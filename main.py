@@ -1,208 +1,130 @@
 import logging
 import os
 import asyncio 
-import html
-import traceback
 import requests
 from datetime import datetime
 from dotenv import load_dotenv
 
-# --- NOVOS IMPORTS PARA OS BOTÕES ---
-from telegram import Update, ReplyKeyboardMarkup
+# --- IMPORTS DO TELEGRAM ---
+# 👇 Adicionado CallbackQueryHandler para o botão da notificação
+from telegram import Update, ForceReply 
 from telegram.constants import ParseMode
-from telegram.ext import ApplicationBuilder, ContextTypes, CommandHandler, MessageHandler, filters
+from telegram.ext import ApplicationBuilder, ContextTypes, CommandHandler, MessageHandler, CallbackQueryHandler, filters
 from keep_alive import keep_alive
 
-# --- IMPORTAÇÕES DA NOVA ARQUITETURA ---
+# --- IMPORTAÇÕES DO PROJETO ---
 from src.scraper import buscar_vagas, extrair_texto_da_pagina 
+from src.scraper_extra import buscar_vagas_extra 
 from src.historico import carregar_historico, salvar_no_historico, inicializar_banco
 from src.logger import registrar_log
 from src.inteligencia import analisar_edital_com_ia 
 from src.notificador import enviar_telegram_formatado 
+from src.menu import obter_teclado_principal, obter_texto_status, obter_texto_ajuda
 from config.settings import INTERVALO_HORAS, SALARIO_MINIMO
 
 load_dotenv()
+
+# --- CONFIGURAÇÕES ---
 TOKEN = os.getenv("TELEGRAM_TOKEN")
+if TOKEN: TOKEN = TOKEN.strip()
+
 MEU_CHAT_ID = os.getenv("CHAT_ID") or os.getenv("TELEGRAM_CHAT_ID")
-if MEU_CHAT_ID:
-    MEU_CHAT_ID = int(MEU_CHAT_ID)
+if MEU_CHAT_ID: MEU_CHAT_ID = int(MEU_CHAT_ID)
 
 logging.getLogger("httpx").setLevel(logging.WARNING)
 
-# --- 🧠 MEMÓRIA DINÂMICA ---
+# --- 🧠 ESTADO GLOBAL ---
 CONFIG_GLOBAL = {
     "salario_minimo": SALARIO_MINIMO,
     "pausado": False, 
-    "tempo_espera": 10, 
+    "tempo_espera": 45,  # V8.3 (Seguro)
     "areas_interesse": [], 
     "ultima_verificacao": "Nunca",
     "lista_admins": [MEU_CHAT_ID] 
 }
 
-# --- 🚨 MANIPULADOR DE ERROS ---
+# --- 🚨 ERROR HANDLER ---
 async def error_handler(update: object, context: ContextTypes.DEFAULT_TYPE) -> None:
-    logging.error(msg="Exceção ao lidar com update:", exc_info=context.error)
-    registrar_log(f"ERRO CRÍTICO NO BOT: {context.error}", "CRITICO")
+    registrar_log(f"ERRO CRÍTICO: {context.error}", "CRITICO")
+    print(f"❌ ERRO: {context.error}")
 
-    tb_list = traceback.format_exception(None, context.error, context.error.__traceback__)
-    tb_string = "".join(tb_list)
-    print(f"❌ ERRO CRÍTICO CAPTURADO: {context.error}")
+# --- 📱 LÓGICA DE INTERAÇÃO ---
 
-    message = (
-        f"⚠️ <b>ERRO CRÍTICO DETECTADO</b> ⚠️\n\n"
-        f"<pre>{html.escape(tb_string[-3500:])}</pre>"
-    )
-
-    if MEU_CHAT_ID:
-        try:
-            await context.bot.send_message(
-                chat_id=MEU_CHAT_ID, 
-                text=message, 
-                parse_mode=ParseMode.HTML
-            )
-        except:
-            print("Erro ao enviar log para o Telegram.")
-
-# --- 💓 AUTO-PING ---
-async def auto_ping(context: ContextTypes.DEFAULT_TYPE):
-    url = os.getenv("RENDER_EXTERNAL_URL") 
-    hora = datetime.now().strftime("%H:%M:%S")
-    if not url: return
-
-    try:
-        requests.get(url, timeout=10)
-    except Exception as e:
-        print(f"[{hora}] ⚠️ Auto-Ping falhou: {e}")
-
-# --- 🎛️ NOVO: FUNÇÕES DO MENU DE BOTÕES ---
-
-async def abrir_menu_principal(update: Update, context: ContextTypes.DEFAULT_TYPE):
-    """Mostra os botões fixos no teclado do usuário"""
+async def enviar_menu(update: Update, context: ContextTypes.DEFAULT_TYPE):
+    """Envia o teclado fixo para o usuário"""
     if update.effective_chat.id != MEU_CHAT_ID: return
-
-    # Layout dos botões (Texto exato que será enviado)
-    teclado = [
-        ["🔎 Buscar Agora 🚀"],
-        ["⚙️ Status/Config", "⏯️ Pausar/Retomar"],
-        ["💰 Definir Salário", "🎯 Definir Áreas"],
-        ["❓ Ajuda"]
-    ]
+    markup = obter_teclado_principal()
     
-    markup = ReplyKeyboardMarkup(teclado, resize_keyboard=True, one_time_keyboard=False)
-    
-    await update.message.reply_text(
-        "🎛️ **Painel de Controle**\nUse os botões abaixo para comandar o bot:", 
-        reply_markup=markup,
-        parse_mode="Markdown"
-    )
+    # Se for chamado pelo botão inline, responde a ele primeiro
+    if update.callback_query:
+        await update.callback_query.answer()
+        await update.callback_query.message.reply_text("🤖 <b>Painel Aberto!</b> 👇", reply_markup=markup, parse_mode="HTML")
+    else:
+        await update.message.reply_text("🤖 <b>Painel de Controle</b>", reply_markup=markup, parse_mode="HTML")
 
-async def processar_botoes_menu(update: Update, context: ContextTypes.DEFAULT_TYPE):
-    """Ouve o clique nos botões e executa a ação correspondente"""
+# 👇 NOVA FUNÇÃO: Ouve o clique no botão "Abrir Painel" da notificação
+async def manipular_clique_notificacao(update: Update, context: ContextTypes.DEFAULT_TYPE):
+    query = update.callback_query
+    if query.data == "abrir_menu_principal":
+        await enviar_menu(update, context)
+
+async def processar_botoes(update: Update, context: ContextTypes.DEFAULT_TYPE):
+    """Lê o texto do botão clicado OU a resposta do usuário"""
     if update.effective_chat.id != MEU_CHAT_ID: return
     
     texto = update.message.text
     
-    if "Buscar Agora" in texto:
-        await comando_buscar_agora(update, context)
-        
-    elif "Status" in texto:
-        await ver_config(update, context)
-        
-    elif "Pausar/Retomar" in texto:
-        # Lógica inteligente: inverte o estado atual
-        if CONFIG_GLOBAL['pausado']:
-            await continuar_bot(update, context)
-        else:
-            await pausar_bot(update, context)
-            
-    elif "Ajuda" in texto:
-        await ajuda(update, context)
-        
-    elif "Salário" in texto:
-        await update.message.reply_text("💡 Para mudar o salário, digite o comando:\n`/salario 5000`", parse_mode="Markdown")
-        
-    elif "Áreas" in texto:
-        await update.message.reply_text("💡 Para mudar áreas, digite o comando:\n`/areas ti, adm, fiscal`", parse_mode="Markdown")
+    # 1. ForceReply (Respostas do Usuário)
+    if update.message.reply_to_message:
+        pergunta = update.message.reply_to_message.text
+        if "Qual o valor" in pergunta:
+            try:
+                novo = float(texto.replace("R$", "").replace(".", "").replace(",", ".").strip())
+                CONFIG_GLOBAL['salario_minimo'] = novo
+                await update.message.reply_text(f"✅ Salário atualizado: <b>R$ {novo:.2f}</b>", parse_mode="HTML")
+            except: await update.message.reply_text("❌ Número inválido.")
+            return
 
-# --- COMANDOS ANTIGOS (Mantidos) ---
+        elif "Quais as áreas" in pergunta:
+            lista = [a.strip() for a in texto.split(",") if a.strip()]
+            CONFIG_GLOBAL['areas_interesse'] = lista
+            await update.message.reply_text(f"✅ Áreas atualizadas: <b>{lista}</b>", parse_mode="HTML")
+            return
+
+    # 2. Botões do Menu
+    if "Buscar Agora" in texto:
+        await update.message.reply_text("🔎 <b>Iniciando varredura...</b>", parse_mode="HTML")
+        context.application.create_task(core_tarefa_vagas(context))
+
+    elif "Ver Status" in texto:
+        msg = obter_texto_status(CONFIG_GLOBAL)
+        await update.message.reply_text(msg, parse_mode="HTML")
+
+    elif "Pausar" in texto:
+        CONFIG_GLOBAL['pausado'] = not CONFIG_GLOBAL['pausado']
+        estado = "🛑 PAUSADO" if CONFIG_GLOBAL['pausado'] else "🟢 RETOMADO"
+        await update.message.reply_text(f"Comando recebido: {estado}!")
+
+    elif "Ajuda" in texto:
+        msg = obter_texto_ajuda()
+        await update.message.reply_text(msg, parse_mode="HTML")
+
+    elif "Mudar Salário" in texto:
+        await update.message.reply_text("💰 <b>Qual o valor?</b>", reply_markup=ForceReply(selective=True), parse_mode="HTML")
+        
+    elif "Mudar Áreas" in texto:
+        await update.message.reply_text("🎯 <b>Quais as áreas?</b>", reply_markup=ForceReply(selective=True), parse_mode="HTML")
+
+# --- COMANDOS AUXILIARES ---
 async def start(update: Update, context: ContextTypes.DEFAULT_TYPE):
     if update.effective_chat.id != MEU_CHAT_ID: return
-    await update.message.reply_text("🤖 <b>BOT ONLINE (V7.2 - Com Botões)</b>", parse_mode="HTML")
-    # Agora abre o menu ao iniciar
-    await abrir_menu_principal(update, context)
-
-async def ajuda(update: Update, context: ContextTypes.DEFAULT_TYPE):
-    if update.effective_chat.id != MEU_CHAT_ID: return
-    msg = (
-        "🤖 <b>COMANDOS</b>\n\n"
-        "🎯 <b>Filtros:</b>\n"
-        "🔸 <code>/salario 5000</code>\n"
-        "🔸 <code>/areas ti, adm</code>\n"
-        "🔸 <code>/limpar_areas</code>\n\n"
-        "⚙️ <b>Controle:</b>\n"
-        "🔹 <code>/buscar</code> (Forçar busca)\n"
-        "🔹 <code>/continuar</code> (Ligar Auto)\n"
-        "🔹 <code>/pausar</code> (Parar)\n"
-        "🔹 <code>/config</code> (Ver Status)"
-    )
-    await update.message.reply_text(msg, parse_mode="HTML")
-
-async def ver_config(update: Update, context: ContextTypes.DEFAULT_TYPE):
-    if update.effective_chat.id != MEU_CHAT_ID: return
-    
-    areas_txt = ", ".join(CONFIG_GLOBAL['areas_interesse']) if CONFIG_GLOBAL['areas_interesse'] else "Todas (Sem filtro)"
-    status_bot = "🛑 PAUSADO" if CONFIG_GLOBAL['pausado'] else "🟢 AUTO"
-    
-    msg = (
-        f"⚙️ <b>STATUS DO SISTEMA:</b>\n\n"
-        f"📡 <b>Estado:</b> {status_bot}\n"
-        f"🕒 <b>Última Busca:</b> {CONFIG_GLOBAL['ultima_verificacao']}\n"
-        f"💰 <b>Filtro R$:</b> {CONFIG_GLOBAL['salario_minimo']:.2f}\n"
-        f"⏱️ <b>Delay IA:</b> {CONFIG_GLOBAL['tempo_espera']}s\n"
-        f"🎯 <b>Filtro Área:</b> {areas_txt}"
-    )
-    await update.message.reply_text(msg, parse_mode="HTML")
-
-async def definir_areas(update: Update, context: ContextTypes.DEFAULT_TYPE):
-    if update.effective_chat.id != MEU_CHAT_ID: return
-    texto_areas = " ".join(context.args)
-    if not texto_areas:
-        await update.message.reply_text("❌ Use: <code>/areas ti, adm</code>", parse_mode="HTML")
-        return
-    lista_areas = [area.strip() for area in texto_areas.split(",") if area.strip()]
-    CONFIG_GLOBAL['areas_interesse'] = lista_areas
-    await update.message.reply_text(f"✅ Áreas definidas para IA: {', '.join(lista_areas)}", parse_mode="HTML")
+    await enviar_menu(update, context)
 
 async def limpar_areas(update: Update, context: ContextTypes.DEFAULT_TYPE):
-    if update.effective_chat.id != MEU_CHAT_ID: return
     CONFIG_GLOBAL['areas_interesse'] = []
-    await update.message.reply_text("🔄 Filtro removido. A IA analisará TUDO.", parse_mode="HTML")
+    await update.message.reply_text("🌍 Filtro de áreas removido.")
 
-async def definir_salario(update: Update, context: ContextTypes.DEFAULT_TYPE):
-    if update.effective_chat.id != MEU_CHAT_ID: return
-    try:
-        novo_valor = float(context.args[0])
-        CONFIG_GLOBAL['salario_minimo'] = novo_valor
-        await update.message.reply_text(f"✅ Mínimo: R$ {novo_valor:.2f}", parse_mode="HTML")
-    except: await update.message.reply_text("❌ Erro no número.", parse_mode="HTML")
-
-async def pausar_bot(update: Update, context: ContextTypes.DEFAULT_TYPE):
-    if update.effective_chat.id != MEU_CHAT_ID: return
-    CONFIG_GLOBAL['pausado'] = True
-    await update.message.reply_text("🛑 <b>PAUSADO!</b>\nO bot vai parar após a análise atual.", parse_mode="HTML")
-
-async def continuar_bot(update: Update, context: ContextTypes.DEFAULT_TYPE):
-    if update.effective_chat.id != MEU_CHAT_ID: return
-    CONFIG_GLOBAL['pausado'] = False
-    await update.message.reply_text("🟢 <b>RETOMADO!</b>\nBuscas automáticas reativadas.", parse_mode="HTML")
-
-async def comando_buscar_agora(update: Update, context: ContextTypes.DEFAULT_TYPE):
-    if update.effective_chat.id != MEU_CHAT_ID: return
-    await update.message.reply_text("🔎 <b>Iniciando busca manual...</b>", parse_mode="HTML")
-    context.application.create_task(core_tarefa_vagas(context))
-
-# --- MOTOR PRINCIPAL ---
-
+# --- CORE ---
 async def job_verificar_vagas(context: ContextTypes.DEFAULT_TYPE):
     if CONFIG_GLOBAL['pausado']: return 
     await core_tarefa_vagas(context)
@@ -210,97 +132,75 @@ async def job_verificar_vagas(context: ContextTypes.DEFAULT_TYPE):
 async def core_tarefa_vagas(context: ContextTypes.DEFAULT_TYPE):
     hora_atual = datetime.now().strftime("%H:%M:%S")
     print(f"\n[{hora_atual}] 🔎 INICIANDO VARREDURA...")
-    registrar_log("Executando tarefa.", "SISTEMA")
-    
+    registrar_log("Varredura iniciada.", "SISTEMA")
     CONFIG_GLOBAL['ultima_verificacao'] = datetime.now().strftime("%d/%m %H:%M:%S")
     
     try:
-        todas_vagas = buscar_vagas()
+        vagas = buscar_vagas()
+        try: vagas += buscar_vagas_extra()
+        except: pass
         
-        links_ja_enviados = carregar_historico()
-        vagas_candidatas = [v for v in todas_vagas if v['link'] not in links_ja_enviados]
+        hist = carregar_historico()
+        novas = [v for v in vagas if v['link'] not in hist]
         
-        if not vagas_candidatas:
-            print(f"[{hora_atual}] 💤 Nada novo no front.")
+        if not novas:
+            print(f"[{hora_atual}] 💤 Nada novo.")
             return
 
-        print(f"[{hora_atual}] 🔥 {len(vagas_candidatas)} Novas oportunidades. Iniciando análise IA...")
+        print(f"🔥 {len(novas)} Novas oportunidades...")
 
-        LIMITE_ANALISE = 20 
-        
-        for i, vaga in enumerate(vagas_candidatas[:LIMITE_ANALISE]):
-            
-            if CONFIG_GLOBAL['pausado']:
-                print("🛑 Pausa solicitada pelo usuário.")
-                break
+        # V8.3: Limite de 5 para não travar a IA
+        for i, vaga in enumerate(novas[:5]):
+            if CONFIG_GLOBAL['pausado']: break
 
-            titulo = vaga['titulo']
-            link = vaga['link']
+            print(f"   🤖 Analisando ({i+1}): {vaga['titulo'][:30]}...")
+            texto = extrair_texto_da_pagina(vaga['link'])
             
-            print(f"   🤖 Analisando ({i+1}): {titulo[:30]}...")
-
-            # Scraper V7.1: Texto HTML + PDF
-            texto_pagina = extrair_texto_da_pagina(link)
-            
-            if texto_pagina:
-                dados_ia = analisar_edital_com_ia(texto_pagina, CONFIG_GLOBAL['areas_interesse'])
+            if texto:
+                dados = analisar_edital_com_ia(texto, CONFIG_GLOBAL['areas_interesse'])
+                salario_ok = (dados.get("salario_valor", 0) >= CONFIG_GLOBAL['salario_minimo']) or (dados.get("salario_valor", 0) == 0)
                 
-                salario_ia = dados_ia.get("salario_valor", 0)
-                match_area = dados_ia.get("tem_match_area", True)
-                limite_minimo = CONFIG_GLOBAL['salario_minimo']
-                
-                aprovado_salario = (salario_ia == 0) or (salario_ia >= limite_minimo)
-                
-                if match_area and aprovado_salario:
-                    print(f"      ✅ VAGA APROVADA! Enviando...")
-                    enviar_telegram_formatado(titulo, link, dados_ia)
-                    salvar_no_historico(link)
+                if dados.get("tem_match_area", True) and salario_ok:
+                    print(f"      ✅ APROVADA!")
+                    enviar_telegram_formatado(vaga['titulo'], vaga['link'], dados)
+                    salvar_no_historico(vaga['link'])
                 else:
-                    motivo = "Área Incompatível" if not match_area else "Salário Baixo"
-                    print(f"      ❌ Rejeitado pela IA: {motivo}")
-                    salvar_no_historico(link)
-
+                    print(f"      ❌ REJEITADA.")
+                    salvar_no_historico(vaga['link'])
             else:
-                print("      ⚠️ Erro ao ler página. Pulando.")
+                print("      ⚠️ Erro leitura.")
             
-            tempo = CONFIG_GLOBAL['tempo_espera']
-            if i < len(vagas_candidatas) - 1:
-                await asyncio.sleep(tempo)
-
-        print(f"[{hora_atual}] 🏁 Ciclo finalizado.")
+            # V8.3: Espera 45s para não dar erro 429
+            await asyncio.sleep(CONFIG_GLOBAL['tempo_espera'])
 
     except Exception as e:
-        registrar_log(f"Erro Crítico Core: {e}", "CRÍTICO")
+        registrar_log(f"Erro Core: {e}", "CRÍTICO")
         print(f"❌ ERRO: {e}")
 
-# --- INICIALIZAÇÃO ---
+async def auto_ping(context: ContextTypes.DEFAULT_TYPE):
+    url = os.getenv("RENDER_EXTERNAL_URL") 
+    if url: requests.get(url, timeout=10)
+
+# --- START ---
 if __name__ == '__main__':
     keep_alive()
     inicializar_banco()
     
-    application = ApplicationBuilder().token(TOKEN).build()
-    application.add_error_handler(error_handler)
+    app = ApplicationBuilder().token(TOKEN).build()
+    app.add_error_handler(error_handler)
     
-    # Comandos (Barras)
-    application.add_handler(CommandHandler('start', start))
-    application.add_handler(CommandHandler('buscar', comando_buscar_agora))
-    application.add_handler(CommandHandler('ajuda', ajuda))
-    application.add_handler(CommandHandler('salario', definir_salario))
-    application.add_handler(CommandHandler('pausar', pausar_bot))
-    application.add_handler(CommandHandler('continuar', continuar_bot))
-    application.add_handler(CommandHandler('config', ver_config))
-    application.add_handler(CommandHandler('areas', definir_areas))
-    application.add_handler(CommandHandler('limpar_areas', limpar_areas))
+    app.add_handler(CommandHandler('start', start))
+    app.add_handler(CommandHandler('menu', enviar_menu))
+    app.add_handler(CommandHandler('limpar_areas', limpar_areas))
     
-    # NOVO: Handler para ler o texto dos Botões do Menu
-    # Ele pega qualquer texto que NÃO seja um comando (/)
-    application.add_handler(MessageHandler(filters.TEXT & ~filters.COMMAND, processar_botoes_menu))
+    # 1. Handler para o Botão "Abrir Painel" (Callback)
+    app.add_handler(CallbackQueryHandler(manipular_clique_notificacao))
 
-    job_queue = application.job_queue
-    segundos = INTERVALO_HORAS * 3600
-    job_queue.run_repeating(job_verificar_vagas, interval=segundos, first=30)
-    job_queue.run_repeating(auto_ping, interval=600, first=60)
+    # 2. Handler para os Botões do Menu e Respostas (Texto)
+    app.add_handler(MessageHandler(filters.TEXT & ~filters.COMMAND, processar_botoes))
+
+    app.job_queue.run_repeating(job_verificar_vagas, interval=INTERVALO_HORAS * 3600, first=30)
+    app.job_queue.run_repeating(auto_ping, interval=600, first=60)
     
-    print("🤖 Bot V7.2 Iniciado (Leitura PDF + Menu Interativo)!")
-    
-    application.run_polling()
+    print("🤖 Bot V8.4 Iniciado (Notificação com Botão de Voltar)!")
+    app.run_polling()

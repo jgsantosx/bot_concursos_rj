@@ -10,3 +10,5 @@ vagas_enviadas.json
 *.log
 bot_log.txt
 logs/
+teste_extra.py
+reset_memoria.py

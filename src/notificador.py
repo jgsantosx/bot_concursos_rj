@@ -27,7 +27,7 @@ def enviar_telegram_formatado(titulo, link_original, dados_ia):
         registrar_log(msg, "ERRO CRÍTICO")
         return
 
-    # 2. Lógica do Botão (Link da Banca vs Link da Notícia)
+    # 2. Lógica do Botão Principal (Link da Banca vs Link da Notícia)
     link_botao = dados_ia.get('link_inscricao')
     texto_botao = "📝 Inscrever-se na Banca"
     
@@ -73,11 +73,15 @@ def enviar_telegram_formatado(titulo, link_original, dados_ia):
 <a href="{link_original}">🔗 Fonte Original</a>
 """
 
-    # 6. Configuração do Botão Inline
+    # 6. Configuração dos Botões Inline (Atualizado!)
     keyboard = {
-        "inline_keyboard": [[
-            {"text": texto_botao, "url": link_botao}
-        ]]
+        "inline_keyboard": [
+            # Linha 1: Botão do Link (Site ou Banca) - Mantido
+            [{"text": texto_botao, "url": link_botao}],
+            
+            # Linha 2: Botão Novo (Voltar ao Menu) - Adicionado
+            [{"text": "🔙 Abrir Painel de Controle", "callback_data": "abrir_menu_principal"}]
+        ]
     }
 
     url = f"https://api.telegram.org/bot{TELEGRAM_TOKEN}/sendMessage"
@@ -87,7 +91,7 @@ def enviar_telegram_formatado(titulo, link_original, dados_ia):
         "text": mensagem,
         "parse_mode": "HTML",
         "disable_web_page_preview": True,
-        "reply_markup": keyboard # Aqui vai o botão
+        "reply_markup": keyboard # Aqui vai o teclado com 2 botões
     }
     
     try:
