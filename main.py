@@ -6,7 +6,6 @@ from datetime import datetime
 from dotenv import load_dotenv
 
 # --- IMPORTS DO TELEGRAM ---
-# 👇 Adicionado CallbackQueryHandler para o botão da notificação
 from telegram import Update, ForceReply 
 from telegram.constants import ParseMode
 from telegram.ext import ApplicationBuilder, ContextTypes, CommandHandler, MessageHandler, CallbackQueryHandler, filters
@@ -31,13 +30,14 @@ if TOKEN: TOKEN = TOKEN.strip()
 MEU_CHAT_ID = os.getenv("CHAT_ID") or os.getenv("TELEGRAM_CHAT_ID")
 if MEU_CHAT_ID: MEU_CHAT_ID = int(MEU_CHAT_ID)
 
+# Configuração de Logs (Silencia logs desnecessários de bibliotecas)
 logging.getLogger("httpx").setLevel(logging.WARNING)
 
 # --- 🧠 ESTADO GLOBAL ---
 CONFIG_GLOBAL = {
     "salario_minimo": SALARIO_MINIMO,
     "pausado": False, 
-    "tempo_espera": 45,  # V8.3 (Seguro)
+    "tempo_espera": 45,  # V8.3 (Seguro para API Grátis)
     "areas_interesse": [], 
     "ultima_verificacao": "Nunca",
     "lista_admins": [MEU_CHAT_ID] 
@@ -62,7 +62,7 @@ async def enviar_menu(update: Update, context: ContextTypes.DEFAULT_TYPE):
     else:
         await update.message.reply_text("🤖 <b>Painel de Controle</b>", reply_markup=markup, parse_mode="HTML")
 
-# 👇 NOVA FUNÇÃO: Ouve o clique no botão "Abrir Painel" da notificação
+# 👇 Ouve o clique no botão "Abrir Painel" da notificação
 async def manipular_clique_notificacao(update: Update, context: ContextTypes.DEFAULT_TYPE):
     query = update.callback_query
     if query.data == "abrir_menu_principal":
@@ -181,10 +181,13 @@ async def auto_ping(context: ContextTypes.DEFAULT_TYPE):
     url = os.getenv("RENDER_EXTERNAL_URL") 
     if url: requests.get(url, timeout=10)
 
-# --- START ---
+# --- START (V8.5 - LIMPO E SILENCIOSO) ---
 if __name__ == '__main__':
     keep_alive()
     inicializar_banco()
+    
+    # 🔥 NOVO: Silencia os avisos chatos do agendador
+    logging.getLogger("apscheduler").setLevel(logging.ERROR)
     
     app = ApplicationBuilder().token(TOKEN).build()
     app.add_error_handler(error_handler)
@@ -193,14 +196,21 @@ if __name__ == '__main__':
     app.add_handler(CommandHandler('menu', enviar_menu))
     app.add_handler(CommandHandler('limpar_areas', limpar_areas))
     
-    # 1. Handler para o Botão "Abrir Painel" (Callback)
+    # Handlers de Interação
     app.add_handler(CallbackQueryHandler(manipular_clique_notificacao))
-
-    # 2. Handler para os Botões do Menu e Respostas (Texto)
     app.add_handler(MessageHandler(filters.TEXT & ~filters.COMMAND, processar_botoes))
 
+    # Agendamento
     app.job_queue.run_repeating(job_verificar_vagas, interval=INTERVALO_HORAS * 3600, first=30)
     app.job_queue.run_repeating(auto_ping, interval=600, first=60)
     
-    print("🤖 Bot V8.4 Iniciado (Notificação com Botão de Voltar)!")
-    app.run_polling()
+    print("🤖 Bot V8.5 Iniciado (Limpo e Silencioso)!")
+    print("👉 Pressione Ctrl + C para parar.")
+
+    # 🔥 NOVO: Bloco para sair sem erro vermelho no terminal
+    try:
+        app.run_polling()
+    except KeyboardInterrupt:
+        print("\n🛑 Bot desligado pelo usuário. Até logo!")
+    except Exception as e:
+        print(f"\n❌ Erro fatal: {e}")
