@@ -1,6 +1,7 @@
 import requests
 import urllib3
 import os
+import time  # <--- ADICIONADO: Para esperar antes de tentar de novo
 from dotenv import load_dotenv
 from src.logger import registrar_log
 
@@ -17,8 +18,8 @@ CHAT_ID = os.getenv("CHAT_ID") or os.getenv("TELEGRAM_CHAT_ID")
 
 def enviar_telegram_formatado(titulo, link_original, dados_ia):
     """
-    Envia uma mensagem rica com formatação HTML e botões interativos.
-    Recebe o dicionário processado pela IA.
+    Envia uma mensagem rica com formatação HTML, botões interativos e
+    SISTEMA ANTI-QUEDA DE CONEXÃO.
     """
     # 1. Validação inicial
     if not TELEGRAM_TOKEN or not CHAT_ID:
@@ -50,7 +51,6 @@ def enviar_telegram_formatado(titulo, link_original, dados_ia):
     banca = dados_ia.get('banca_organizadora', 'Não informada')
 
     # 5. Montagem da Mensagem HTML
-    # O Telegram suporta tags como <b>, <i>, <a href>
     mensagem = f"""
 <b>🎯 NOVA OPORTUNIDADE ENCONTRADA!</b>
 
@@ -73,13 +73,13 @@ def enviar_telegram_formatado(titulo, link_original, dados_ia):
 <a href="{link_original}">🔗 Fonte Original</a>
 """
 
-    # 6. Configuração dos Botões Inline (Atualizado!)
+    # 6. Configuração dos Botões Inline (TUDO MANTIDO)
     keyboard = {
         "inline_keyboard": [
-            # Linha 1: Botão do Link (Site ou Banca) - Mantido
+            # Linha 1: Botão do Link (Site ou Banca)
             [{"text": texto_botao, "url": link_botao}],
             
-            # Linha 2: Botão Novo (Voltar ao Menu) - Adicionado
+            # Linha 2: Botão Voltar ao Menu
             [{"text": "🔙 Abrir Painel de Controle", "callback_data": "abrir_menu_principal"}]
         ]
     }
@@ -91,21 +91,32 @@ def enviar_telegram_formatado(titulo, link_original, dados_ia):
         "text": mensagem,
         "parse_mode": "HTML",
         "disable_web_page_preview": True,
-        "reply_markup": keyboard # Aqui vai o teclado com 2 botões
+        "reply_markup": keyboard 
     }
     
-    try:
-        # Envio usando JSON (obrigatório para botões complexos)
-        response = requests.post(url, json=payload, verify=False, timeout=15)
-        
-        if response.status_code == 200:
-            registrar_log(f"Notificação enviada: {titulo[:30]}...", "SUCESSO")
-        else:
-            msg = f"Telegram recusou envio (Erro {response.status_code}): {response.text}"
-            print(f"❌ {msg}")
-            registrar_log(msg, "ERRO API")
+    # 7. SISTEMA DE RETENTATIVA (NOVO) - BLINDAGEM CONTRA TIMEOUT
+    max_tentativas = 3
+    
+    for tentativa in range(1, max_tentativas + 1):
+        try:
+            # Aumentei o timeout para 30s para conexões lentas
+            response = requests.post(url, json=payload, verify=False, timeout=30)
             
-    except Exception as e:
-        msg = f"Erro de conexão com Telegram: {e}"
-        registrar_log(msg, "ERRO")
-        print(f"❌ {msg}")
+            if response.status_code == 200:
+                registrar_log(f"Notificação enviada: {titulo[:30]}...", "SUCESSO")
+                return # SUCESSO! Sai da função imediatamente.
+            else:
+                msg = f"Telegram recusou envio (Erro {response.status_code}): {response.text}"
+                print(f"⚠️ {msg} (Tentativa {tentativa})")
+                time.sleep(5) # Espera 5s antes de tentar de novo
+                
+        except Exception as e:
+            msg = f"Erro de conexão: {e}"
+            print(f"⚠️ {msg} (Tentativa {tentativa}/{max_tentativas})")
+            
+            if tentativa < max_tentativas:
+                time.sleep(5) # Espera 5s
+            else:
+                # Se falhar na última tentativa, aí sim grava o erro crítico
+                registrar_log(f"Falha final envio Telegram: {msg}", "ERRO")
+                print(f"❌ Desistindo após {max_tentativas} tentativas.")

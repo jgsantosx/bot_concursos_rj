@@ -30,14 +30,14 @@ if TOKEN: TOKEN = TOKEN.strip()
 MEU_CHAT_ID = os.getenv("CHAT_ID") or os.getenv("TELEGRAM_CHAT_ID")
 if MEU_CHAT_ID: MEU_CHAT_ID = int(MEU_CHAT_ID)
 
-# Configuração de Logs (Silencia logs desnecessários de bibliotecas)
+# Configuração de Logs
 logging.getLogger("httpx").setLevel(logging.WARNING)
 
 # --- 🧠 ESTADO GLOBAL ---
 CONFIG_GLOBAL = {
     "salario_minimo": SALARIO_MINIMO,
     "pausado": False, 
-    "tempo_espera": 45,  # V8.3 (Seguro para API Grátis)
+    "tempo_espera": 45, 
     "areas_interesse": [], 
     "ultima_verificacao": "Nunca",
     "lista_admins": [MEU_CHAT_ID] 
@@ -51,30 +51,23 @@ async def error_handler(update: object, context: ContextTypes.DEFAULT_TYPE) -> N
 # --- 📱 LÓGICA DE INTERAÇÃO ---
 
 async def enviar_menu(update: Update, context: ContextTypes.DEFAULT_TYPE):
-    """Envia o teclado fixo para o usuário"""
     if update.effective_chat.id != MEU_CHAT_ID: return
     markup = obter_teclado_principal()
-    
-    # Se for chamado pelo botão inline, responde a ele primeiro
     if update.callback_query:
         await update.callback_query.answer()
         await update.callback_query.message.reply_text("🤖 <b>Painel Aberto!</b> 👇", reply_markup=markup, parse_mode="HTML")
     else:
         await update.message.reply_text("🤖 <b>Painel de Controle</b>", reply_markup=markup, parse_mode="HTML")
 
-# 👇 Ouve o clique no botão "Abrir Painel" da notificação
 async def manipular_clique_notificacao(update: Update, context: ContextTypes.DEFAULT_TYPE):
     query = update.callback_query
     if query.data == "abrir_menu_principal":
         await enviar_menu(update, context)
 
 async def processar_botoes(update: Update, context: ContextTypes.DEFAULT_TYPE):
-    """Lê o texto do botão clicado OU a resposta do usuário"""
     if update.effective_chat.id != MEU_CHAT_ID: return
-    
     texto = update.message.text
     
-    # 1. ForceReply (Respostas do Usuário)
     if update.message.reply_to_message:
         pergunta = update.message.reply_to_message.text
         if "Qual o valor" in pergunta:
@@ -91,7 +84,6 @@ async def processar_botoes(update: Update, context: ContextTypes.DEFAULT_TYPE):
             await update.message.reply_text(f"✅ Áreas atualizadas: <b>{lista}</b>", parse_mode="HTML")
             return
 
-    # 2. Botões do Menu
     if "Buscar Agora" in texto:
         await update.message.reply_text("🔎 <b>Iniciando varredura...</b>", parse_mode="HTML")
         context.application.create_task(core_tarefa_vagas(context))
@@ -115,7 +107,6 @@ async def processar_botoes(update: Update, context: ContextTypes.DEFAULT_TYPE):
     elif "Mudar Áreas" in texto:
         await update.message.reply_text("🎯 <b>Quais as áreas?</b>", reply_markup=ForceReply(selective=True), parse_mode="HTML")
 
-# --- COMANDOS AUXILIARES ---
 async def start(update: Update, context: ContextTypes.DEFAULT_TYPE):
     if update.effective_chat.id != MEU_CHAT_ID: return
     await enviar_menu(update, context)
@@ -149,7 +140,6 @@ async def core_tarefa_vagas(context: ContextTypes.DEFAULT_TYPE):
 
         print(f"🔥 {len(novas)} Novas oportunidades...")
 
-        # V8.3: Limite de 5 para não travar a IA
         for i, vaga in enumerate(novas[:5]):
             if CONFIG_GLOBAL['pausado']: break
 
@@ -158,6 +148,14 @@ async def core_tarefa_vagas(context: ContextTypes.DEFAULT_TYPE):
             
             if texto:
                 dados = analisar_edital_com_ia(texto, CONFIG_GLOBAL['areas_interesse'])
+                
+                # --- NOVO BLOCO V8.6: Repescagem se faltar cota ---
+                if dados is None:
+                    print(f"      ⏳ Cota IA cheia (429). Deixando para depois...")
+                    # O 'continue' pula o resto e vai pra próxima vaga/ciclo SEM SALVAR NO HISTÓRICO
+                    continue 
+                # --------------------------------------------------
+
                 salario_ok = (dados.get("salario_valor", 0) >= CONFIG_GLOBAL['salario_minimo']) or (dados.get("salario_valor", 0) == 0)
                 
                 if dados.get("tem_match_area", True) and salario_ok:
@@ -170,7 +168,6 @@ async def core_tarefa_vagas(context: ContextTypes.DEFAULT_TYPE):
             else:
                 print("      ⚠️ Erro leitura.")
             
-            # V8.3: Espera 45s para não dar erro 429
             await asyncio.sleep(CONFIG_GLOBAL['tempo_espera'])
 
     except Exception as e:
@@ -181,12 +178,12 @@ async def auto_ping(context: ContextTypes.DEFAULT_TYPE):
     url = os.getenv("RENDER_EXTERNAL_URL") 
     if url: requests.get(url, timeout=10)
 
-# --- START (V8.5 - LIMPO E SILENCIOSO) ---
+# --- START ---
 if __name__ == '__main__':
     keep_alive()
     inicializar_banco()
     
-    # 🔥 NOVO: Silencia os avisos chatos do agendador
+    # Silencia avisos chatos
     logging.getLogger("apscheduler").setLevel(logging.ERROR)
     
     app = ApplicationBuilder().token(TOKEN).build()
@@ -195,19 +192,15 @@ if __name__ == '__main__':
     app.add_handler(CommandHandler('start', start))
     app.add_handler(CommandHandler('menu', enviar_menu))
     app.add_handler(CommandHandler('limpar_areas', limpar_areas))
-    
-    # Handlers de Interação
     app.add_handler(CallbackQueryHandler(manipular_clique_notificacao))
     app.add_handler(MessageHandler(filters.TEXT & ~filters.COMMAND, processar_botoes))
 
-    # Agendamento
     app.job_queue.run_repeating(job_verificar_vagas, interval=INTERVALO_HORAS * 3600, first=30)
     app.job_queue.run_repeating(auto_ping, interval=600, first=60)
     
-    print("🤖 Bot V8.5 Iniciado (Limpo e Silencioso)!")
+    print("🤖 Bot V8.6 Iniciado (Retry Inteligente + Terminal Limpo)!")
     print("👉 Pressione Ctrl + C para parar.")
 
-    # 🔥 NOVO: Bloco para sair sem erro vermelho no terminal
     try:
         app.run_polling()
     except KeyboardInterrupt:
