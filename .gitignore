@@ -1,6 +1,7 @@
 .env
 __pycache__/
 dados/
+.venv/
 venv/
 .vscode/
 
