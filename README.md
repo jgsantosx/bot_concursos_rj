@@ -8,78 +8,62 @@
   <img src="https://img.shields.io/badge/Deploy-Render-0A0A0A?style=for-the-badge&logo=render&logoColor=FFD60A" alt="Deploy no Render" />
 </p>
 
-Acompanhar concurso dá trabalho: tem que abrir site todo dia e ler edital inteiro só pra descobrir se a vaga é da sua área e se o salário compensa. Este bot faz isso sozinho. Ele varre os sites de concursos, lê a página e o edital em PDF, usa o **Gemini** pra extrair o que importa e manda no **Telegram** só as vagas que passam nos seus filtros.
+Acompanhar concurso dá trabalho: tem que abrir site todo dia e ler edital inteiro só pra descobrir se a vaga é da sua área e se o salário compensa. Este bot faz isso por qualquer pessoa. Ela escolhe os **estados**, as **áreas**, a **escolaridade** e o **salário mínimo** no Telegram, e recebe só os concursos que combinam, com inscrição aberta e resumo feito pelo **Gemini**.
 
 ## Como funciona
 
 ```mermaid
 flowchart LR
-    A["PCI Concursos"] --> B["Filtro por<br/>palavras-chave"]
-    A2["Concursos no Brasil<br/>(lista do RJ)"] --> C
-    B --> C{"Já vi<br/>esse link?"}
-    C -- sim --> X["Ignora"]
-    C -- não --> D["Lê a página<br/>e o edital em PDF"]
-    D --> E["Gemini extrai cargo,<br/>salário, datas e banca"]
-    E --> F{"Área e salário<br/>batem?"}
-    F -- sim --> G["Alerta no Telegram"]
-    F -- não --> H["Descarta"]
-    G --> I[("Histórico<br/>PostgreSQL")]
-    H --> I
+    A["PCI Concursos<br/>Concursos no Brasil"] --> B["Coleta só dos estados<br/>que alguém acompanha"]
+    B --> C{"Inscrição<br/>aberta?"}
+    C -- não --> X["Descarta"]
+    C -- sim --> D{"Combina com<br/>alguém?"}
+    D -- não --> W["Guarda sem<br/>gastar IA"]
+    D -- sim --> E["Gemini lê o texto<br/>público da vaga"]
+    E --> F[("PostgreSQL")]
+    U["Preferências<br/>dos usuários"] --> F
+    F --> G["Cada pessoa recebe<br/>as vagas dela"]
 ```
 
-1. **Coleta:** a cada 4 horas, busca publicações novas em duas fontes. No PCI Concursos (Sudeste), fica só com os títulos que têm palavras-chave como Rio de Janeiro, TI, Sistemas e Fiscal, e descarta termos como Estagiário e Professor. No Concursos no Brasil, pega a lista de concursos do RJ.
-2. **Memória:** cada link já analisado fica numa tabela do PostgreSQL. Uma vaga nunca é analisada nem notificada duas vezes, mesmo se o serviço reiniciar.
-3. **Leitura:** abre a página da vaga e, se houver edital em PDF, lê até 12 páginas dele direto da memória.
-4. **IA:** o Gemini responde em JSON com cargo, salário, início e fim das inscrições, data da prova, banca, benefícios, link de inscrição e um resumo.
-5. **Filtro:** a vaga só é enviada se for da área desejada e o salário for maior ou igual ao mínimo configurado. Vagas sem salário identificado passam, por segurança.
-6. **Alerta:** a mensagem chega formatada no Telegram, com botão direto para a inscrição na banca (ou para o edital, se a IA não achar o link).
+1. **Coleta:** a cada 4 horas, lê as páginas dos estados que alguém acompanha. O PCI Concursos é a fonte principal; do Concursos no Brasil entra só o que ainda não apareceu nele.
+2. **Prazo:** concurso com inscrição encerrada não aparece. O prazo é conferido na coleta, depois da análise e de novo na hora de enviar. Se o concurso sai da lista do site, é encerrado.
+3. **IA:** cada vaga é analisada **uma vez** e serve para todos. O Gemini extrai áreas, escolaridade, salário, datas, banca, benefícios e um resumo. Vaga que não combina com ninguém não gasta IA.
+4. **Entrega:** o banco cruza vagas e preferências, e cada pessoa recebe cada alerta no máximo uma vez.
+5. **Lembrete:** quem salva uma vaga com ⭐ é avisado 3 dias antes de a inscrição fechar. Se o prazo for prorrogado, o bot lembra de novo. Quem prefere menos mensagens troca os alertas por um resumo diário.
 
 ### Detalhes que fazem diferença
 
-- **IA instável?** Se o Gemini falhar ou a cota estourar (erro 429), o bot tenta de novo até 3 vezes. Se mesmo assim não der, a vaga chega no Telegram marcada para conferir o edital na mão, em vez de sumir.
-- **Sem pressa:** analisa até 5 vagas novas por ciclo, com uma pausa entre cada uma, pra respeitar o limite gratuito da API.
-- **Painel só do dono:** o menu e os botões só respondem ao chat configurado em `CHAT_ID`.
-- **Não dorme no Render:** um servidor Flask mínimo responde na porta do serviço e um auto-ping a cada 10 minutos evita a hibernação do plano gratuito.
+- **A IA não vê usuários:** o Gemini recebe só o texto público da vaga. O módulo de IA não acessa o banco, e um teste automatizado garante isso.
+- **Sem enxurrada:** quem entra recebe uma lista curta das primeiras vagas já abertas, e o resto fica no botão **Ver vagas abertas**. Alerta automático é só para concurso novo.
+- **Botão que responde na hora:** a tela muda com o que está na memória, e o banco é gravado em seguida. Várias pessoas são atendidas ao mesmo tempo, e os toques de cada uma seguem a ordem.
+- **Concurso com cargos de tudo:** só as 3 áreas principais geram alerta. Pelas outras, a vaga aparece no fim da lista, marcada como "várias áreas".
+- **IA instável?** Se o Gemini falhar, a vaga volta para a fila. Depois de 3 falhas, ela segue marcada para conferir o edital na mão. Se a cota estourar, a fila descansa 30 minutos.
+- **Entrega confirmada:** a vaga só conta como enviada depois que o Telegram confirma. Quem bloqueia o bot deixa de receber até mandar `/start` de novo.
+- **Poucos dados:** o bot guarda o id do Telegram, as escolhas e as vagas enviadas, salvas ou descartadas. Não guarda nome, telefone nem mensagens, e `/excluir_conta` apaga tudo.
+
+### Limitações
+
+- O PCI Concursos protege os editais em PDF com captcha e esconde os links para fora, e o bot não contorna isso. A análise usa o texto da notícia e, sem o site da banca, a vaga traz um botão que procura a inscrição no Google.
+- O mesmo concurso pode aparecer duas vezes se os dois sites usarem nomes diferentes para o órgão.
+- O resumo é feito por IA e pode errar. O edital oficial é sempre a referência.
 
 ## No Telegram
 
-Exemplo de alerta (os dados abaixo são ilustrativos):
+`/start` faz quatro perguntas (estados, áreas, escolaridade e salário) em uma mensagem só, que vai mudando a cada passo, e libera o painel:
 
-```text
-🎯 NOVA OPORTUNIDADE ENCONTRADA!
+| Botão | Comando | O que faz |
+| --- | --- | --- |
+| 🔎 Ver vagas abertas | `/vagas` | Lista 5 vagas por página, pelo prazo mais próximo. O número abre os detalhes |
+| ⭐ Salvas | `/salvas` | Lista as vagas salvas que continuam abertas |
+| 🔍 Buscar | `/buscar` | Procura em todos os concursos abertos já coletados. Qualquer texto enviado ao bot é uma busca |
+| ⚙️ Meus filtros | `/filtros` | Mostra e muda estados, áreas, escolaridade, salário e alertas (na hora, resumo diário ou pausados) |
+| ❓ Ajuda | `/ajuda` | Explica o funcionamento |
 
-📚 Concurso Exemplo - Analista de TI
-🏛️ Banca: Fundação Exemplo
+Cada vaga tem botões para salvar (⭐), compartilhar (📤) e tirar da lista (👎). O link compartilhado leva o amigo ao bot, já naquela vaga.
 
-💰 Salário Base: R$ 6.500,00
+Cada filtro também tem o próprio comando: `/estados`, `/areas`, `/escolaridade`, `/salario 5000`, `/alertas` e `/pausar`.
 
-🗓️ Cronograma:
-🟢 Início: 05/01/2027
-🔴 Fim: 30/01/2027
-📝 Prova: 15/03/2027
-
-🎁 Benefícios & Auxílios:
-VA + plano de saúde
-
-🧠 Resumo Rápido:
-Vaga de TI no RJ, nível superior, inscrições abertas.
-
-[ 📝 Inscrever-se na Banca ]
-[ 🔙 Abrir Painel de Controle ]
-```
-
-O painel de controle fica no teclado do próprio Telegram:
-
-| Botão | O que faz |
-| --- | --- |
-| 🔎 Buscar Agora | Roda uma varredura na hora, sem esperar o próximo ciclo |
-| ⚙️ Ver Status | Mostra se está ativo, a última busca, o salário mínimo e as áreas |
-| ⏯️ Pausar/Retomar | Liga e desliga as varreduras automáticas |
-| 💰 Mudar Salário | Pergunta o novo salário mínimo |
-| 🎯 Mudar Áreas | Pergunta as áreas de interesse, separadas por vírgula |
-| ❓ Ajuda | Mostra a ajuda rápida |
-
-Comandos: `/start` e `/menu` abrem o painel, e `/limpar_areas` remove o filtro de áreas.
+Também existem `/privacidade` e `/excluir_conta`. O dono do bot (`CHAT_ID`) tem o `/admin`, com totais de usuários, vagas, entregas e erros de coleta.
 
 ## Stack
 
@@ -87,8 +71,8 @@ Comandos: `/start` e `/menu` abrem o painel, e `/limpar_areas` remove o filtro d
 | --- | --- |
 | Linguagem | Python 3.13 |
 | Bot e agendamento | python-telegram-bot (JobQueue) |
-| Coleta | requests + BeautifulSoup, pdfplumber para os editais |
-| IA | Google Gemini (`google-generativeai`), resposta em JSON |
+| Coleta | requests + BeautifulSoup, pdfplumber para PDFs com link direto |
+| IA | Google Gemini (`google-genai`), resposta em JSON |
 | Banco | PostgreSQL no Neon, via SQLAlchemy + psycopg2 |
 | Hospedagem | Render, com keep-alive em Flask |
 
@@ -105,11 +89,15 @@ pip install -r requirements.txt
 Crie um arquivo `.env` na raiz:
 
 ```env
-TELEGRAM_TOKEN=token_do_seu_bot          # do @BotFather
-CHAT_ID=seu_chat_id                      # o bot só responde a esse chat
+# do @BotFather
+TELEGRAM_TOKEN=token_do_seu_bot
+# seu chat_id: dá acesso ao /admin
+CHAT_ID=seu_chat_id
 GEMINI_API_KEY=sua_chave_do_gemini
 DATABASE_URL=postgresql://usuario:senha@host/banco
 ```
+
+Opcionais: `GEMINI_MODEL` troca o modelo (veja os disponíveis com `python verificar_modelos.py`) e `ANALISES_POR_DIA` muda o teto diário de análises da IA (padrão: 300).
 
 E rode:
 
@@ -117,48 +105,57 @@ E rode:
 python main.py
 ```
 
-O bot cria a tabela do histórico sozinho na primeira execução. Para ver quais modelos do Gemini a sua chave pode usar, rode `python verificar_modelos.py`.
+O bot cria as tabelas sozinho. Em um banco que já existe, ele só acrescenta tabelas e colunas, sem apagar nada. Não rode duas cópias com o mesmo `TELEGRAM_TOKEN`: o Telegram aceita só uma.
 
-### Ajustando os filtros
+### Testes
 
-Em `config/settings.py`:
+```bash
+pip install -r requirements-dev.txt
+python -m pytest
+```
 
-| Configuração | Padrão | Para quê |
-| --- | --- | --- |
-| `PALAVRAS_CHAVE` | Rio de Janeiro, RJ, TI, Sistemas, Fiscal... | Termos que um título precisa ter para ser analisado |
-| `IGNORAR` | Estagiário, Fundamental, Professor | Termos que descartam o título na hora |
-| `INTERVALO_HORAS` | 4 | De quanto em quanto tempo roda a varredura |
-| `SALARIO_MINIMO` | 3000.00 | Salário mínimo inicial (dá pra mudar pelo Telegram) |
+Os testes sobem um PostgreSQL temporário com os programas instalados na máquina. Sem eles, defina `TEST_DATABASE_URL`: tudo acontece em um schema próprio, apagado no final. Nada acessa Telegram, Gemini, os sites ou o banco do `.env`.
+
+### Ajustes
+
+Em `config/settings.py` ficam os estados, as áreas, o intervalo entre coletas, o ritmo da IA, quantas vagas aparecem por página e o horário dos lembretes e do resumo.
 
 ## Deploy no Render
 
-O serviço roda no Render com deploy automático: a cada `git push` na `main`, o Render instala as dependências e reinicia o bot. Configure as mesmas variáveis do `.env` no painel do Render. As variáveis `PORT` e `RENDER_EXTERNAL_URL` o próprio Render define, e o bot usa as duas para o keep-alive.
+A cada `git push` na `main`, o Render instala as dependências e reinicia o bot. Configure as mesmas variáveis do `.env` no painel do Render. As variáveis `PORT` e `RENDER_EXTERNAL_URL` o próprio Render define, e o bot usa as duas para o keep-alive.
 
 ## Estrutura
 
 ```text
 bot_concursos_rj/
-├── main.py                 # Bot do Telegram, agendamento e ciclo de varredura
+├── main.py                 # Comandos, botões e agendamento
 ├── keep_alive.py           # Servidor Flask mínimo para o Render não hibernar
 ├── verificar_modelos.py    # Lista os modelos do Gemini disponíveis para a sua chave
 ├── config/
-│   └── settings.py         # Palavras-chave, intervalo e salário mínimo
+│   └── settings.py         # Estados, áreas, ritmo e limites
 ├── src/
+│   ├── varredura.py        # Trabalho de fundo: coleta, análise, alertas, lembretes e resumo
 │   ├── scraper.py          # Coleta no PCI Concursos e leitura de páginas e PDFs
-│   ├── scraper_extra.py    # Coleta no Concursos no Brasil (RJ)
-│   ├── inteligencia.py     # Prompt e chamada ao Gemini, resposta em JSON
-│   ├── historico.py        # Links já analisados, no PostgreSQL
-│   ├── notificador.py      # Mensagem formatada e botões no Telegram
-│   ├── menu.py             # Teclado e textos do painel de controle
+│   ├── scraper_extra.py    # Coleta no Concursos no Brasil, sem repetir o PCI
+│   ├── inteligencia.py     # Prompt e chamada ao Gemini (sem acesso a usuários)
+│   ├── banco.py            # Conexão, tabelas e trava entre cópias do bot
+│   ├── oportunidades.py    # Vagas, análises, listas, busca, vagas salvas e entregas
+│   ├── usuarios.py         # Cadastro e preferências no banco
+│   ├── sessao.py           # Escolhas em memória, para o botão responder na hora
+│   ├── notificador.py      # Cartão da vaga e envio
+│   ├── menu.py             # Telas do painel: textos, botões e listas
+│   ├── valores.py          # Leitura e formatação de valores em reais
 │   └── logger.py           # Registro de logs
+├── tests/                  # Testes automatizados (pytest)
 ├── assets/banner.svg
 ├── Documentacao_Bot_Concursos.pdf
-└── requirements.txt
+├── requirements.txt
+└── requirements-dev.txt    # requirements.txt + pytest
 ```
 
 ## Documentação
 
-A documentação técnica completa está em [`Documentacao_Bot_Concursos.pdf`](Documentacao_Bot_Concursos.pdf).
+O [`Documentacao_Bot_Concursos.pdf`](Documentacao_Bot_Concursos.pdf) descreve a versão anterior, de um usuário só, e ainda não foi atualizado para o SaaS.
 
 ---
 

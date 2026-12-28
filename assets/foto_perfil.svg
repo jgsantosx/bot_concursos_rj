@@ -1,0 +1,32 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 640 640" width="640" height="640" role="img">
+  <title>Vem Concurso: um holofote sobre a cidade ilumina um edital aprovado.</title>
+  <defs>
+    <linearGradient id="ceu" x1="0" y1="0" x2="0" y2="1">
+      <stop offset="0" stop-color="#06070B"/><stop offset=".6" stop-color="#121521"/><stop offset="1" stop-color="#3A3016"/>
+    </linearGradient>
+    <linearGradient id="feixe" x1="0" y1="1" x2="0" y2="0">
+      <stop offset="0" stop-color="#FFF3B0" stop-opacity=".75"/><stop offset="1" stop-color="#FFE36A" stop-opacity=".22"/>
+    </linearGradient>
+    <radialGradient id="brilho">
+      <stop offset=".6" stop-color="#FFD60A" stop-opacity=".45"/><stop offset="1" stop-color="#FFD60A" stop-opacity="0"/>
+    </radialGradient>
+    <radialGradient id="disco" cx=".42" cy=".36" r=".75">
+      <stop offset="0" stop-color="#FFE95C"/><stop offset=".65" stop-color="#FFD60A"/><stop offset="1" stop-color="#F2B705"/>
+    </radialGradient>
+  </defs>
+  <rect width="640" height="640" fill="url(#ceu)"/>
+  <circle cx="320" cy="272" r="290" fill="url(#brilho)"/>
+  <path d="M306 600 L112 300 L528 300 L334 600Z" fill="url(#feixe)"/>
+  <circle cx="320" cy="272" r="208" fill="url(#disco)"/>
+  <!-- edital -->
+  <path d="M236 142 H362 L418 198 V384 A16 16 0 0 1 402 400 H236 A16 16 0 0 1 220 384 V158 A16 16 0 0 1 236 142Z" fill="#0A0A0A"/>
+  <path d="M362 142 L418 198 H374 A12 12 0 0 1 362 186Z" fill="#FFD60A" stroke="#0A0A0A" stroke-width="8" stroke-linejoin="round"/>
+  <path d="M250 206 H326 M250 240 H386" stroke="#FFD60A" stroke-width="15" stroke-linecap="round"/>
+  <path d="M258 322 L303 364 L384 282" fill="none" stroke="#FFD60A" stroke-width="30" stroke-linecap="round" stroke-linejoin="round"/>
+  <!-- cidade -->
+  <path d="M0 640V520H56V486H110V540H150V470H168V448H178V470H206V530H252V560H290V584H350V560H392V516H440V538H470V462H486V436H494V462H520V524H566V492H612V528H640V640Z" fill="#07080B"/>
+  <g fill="#FFD60A">
+    <path d="M70 508h11v15h-11zM92 536h11v15h-11zM160 490h11v15h-11zM184 516h11v15h-11zM160 542h11v15h-11zM404 536h11v15h-11zM424 562h11v15h-11zM480 482h11v15h-11zM502 508h11v15h-11zM480 534h11v15h-11zM578 512h11v15h-11zM224 552h11v15h-11z"/>
+  </g>
+  <path d="M296 598 h48 l-8 -22 h-32z" fill="#FFF3B0"/>
+</svg>

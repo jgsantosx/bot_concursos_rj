@@ -1,14 +1,10 @@
 import os
 import requests
-import urllib3
 from dotenv import load_dotenv
 
 # Carrega a chave
 load_dotenv()
 CHAVE = os.getenv("GEMINI_API_KEY")
-
-# Desabilita aviso de segurança
-urllib3.disable_warnings(urllib3.exceptions.InsecureRequestWarning)
 
 def listar_modelos():
     if not CHAVE:
@@ -17,10 +13,10 @@ def listar_modelos():
 
     print("📡 Conectando ao Google para listar modelos disponíveis...")
     
-    url = f"https://generativelanguage.googleapis.com/v1beta/models?key={CHAVE}"
+    url = "https://generativelanguage.googleapis.com/v1beta/models"
     
     try:
-        response = requests.get(url, verify=False)
+        response = requests.get(url, headers={"x-goog-api-key": CHAVE}, timeout=30)
         dados = response.json()
         
         if 'models' in dados:
@@ -36,7 +32,7 @@ def listar_modelos():
             print("="*40)
             
             if encontrou_algum:
-                print("\n👉 DICA: Copie um dos nomes acima (ex: gemini-1.5-flash) e coloque no arquivo src/inteligencia.py")
+                print("\n👉 DICA: Para trocar de modelo, coloque GEMINI_MODEL=nome no arquivo .env")
             else:
                 print("⚠️ Nenhum modelo de geração de texto encontrado.")
         else:

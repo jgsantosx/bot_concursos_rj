@@ -1,72 +1,65 @@
-import requests
+import re
+import unicodedata
+from collections import Counter
+from urllib.parse import urljoin
+
 from bs4 import BeautifulSoup
-import logging
-from src.logger import registrar_log
 
-# URL do Concursos no Brasil (Filtro RJ)
-URL_ALVO = "https://concursosnobrasil.com.br/concursos/rj/"
+from config.settings import ESTADOS
+from src.scraper import baixar, montar_item
 
-def buscar_vagas_extra():
+URL_EXTRA = "https://concursosnobrasil.com/concursos/"
+
+
+def extrair_vagas_extra(html):
     """
-    Busca vagas no site 'Concursos no Brasil' (Fonte Secundária).
+    Lê a tabela de concursos da página. As linhas marcadas como "previsto" ficam de
+    fora: ainda não têm edital nem inscrição.
     """
-    lista_vagas = []
-    headers = {
-        'User-Agent': 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/91.0.4472.124 Safari/537.36'
-    }
+    tabela = BeautifulSoup(html, 'html.parser').find('table')
+    if tabela is None:
+        raise RuntimeError("tabela não encontrada no Concursos no Brasil (o site mudou?)")
 
-    try:
-        logging.info(f"🔎 Visitando fonte extra: {URL_ALVO}")
-        response = requests.get(URL_ALVO, headers=headers, timeout=15)
-        response.raise_for_status()
-        
-        soup = BeautifulSoup(response.content, 'html.parser')
+    vagas = []
+    for linha in tabela.find_all('tr'):
+        link = linha.select_one('td a[href]')
+        if link is None:
+            continue
+        orgao = link.get_text(' ', strip=True)
+        celulas = linha.find_all('td')
+        if 'previsto' in celulas[0].get_text(' ', strip=True).replace(orgao, '', 1).lower():
+            continue
+        url = urljoin(URL_EXTRA, link['href'])
+        # /concursos/rj/2026/... é do estado; /concursos/2026/... é nacional
+        sigla = re.search(r"/concursos/([a-z]{2})/", url)
+        uf = sigla.group(1).upper() if sigla and sigla.group(1).upper() in ESTADOS else 'BR'
+        numero = re.sub(r"\D", "", celulas[1].get_text()) if len(celulas) > 1 else ""
+        vagas.append(montar_item(
+            titulo=(link.get('title') or orgao).strip(), url=url, orgao=orgao, estados=[uf],
+            vagas=int(numero) if numero else None))
+    return vagas
 
-        # Pega todos os links da área principal
-        links = soup.find_all('a')
 
-        for link in links:
-            titulo = link.get_text().strip()
-            href = link.get('href')
+def buscar_vagas_extra(uf):
+    return extrair_vagas_extra(baixar(f"{URL_EXTRA}{uf.lower()}/").content)
 
-            # 1. Validação Básica
-            if not titulo or not href:
-                continue
-            
-            # 2. Normalização de Link (Resolve links relativos)
-            if href.startswith("/"):
-                href = f"https://concursosnobrasil.com.br{href}"
 
-            # 3. FILTROS RIGOROSOS (O segredo está aqui)
-            # Ignora menus, redes sociais e links genéricos
-            termos_banidos = [
-                "facebook", "whatsapp", "twitter", "linkedin",
-                "politica", "contato", "previstos", "anteriores",
-                "questoes", "provas", "novos", "abertos", "fundamental"
-            ]
-            
-            if any(termo in href.lower() for termo in termos_banidos):
-                continue
-            
-            # Títulos muito curtos geralmente são menus (ex: "RJ", "Sudeste")
-            if len(titulo) < 15: 
-                continue
+def _nomes(orgao):
+    """'UERJ - Universidade do Estado' -> {'uerj', 'universidade do estado'}"""
+    texto = unicodedata.normalize("NFKD", orgao or "").encode("ascii", "ignore").decode().lower()
+    return {p.strip() for p in re.split(r"\s[-–]\s|[()]", texto) if len(p.strip()) > 2}
 
-            # 4. Confirmação Final
-            # O link DEVE conter "concurso" e NÃO ser a página principal
-            if "concurso" in href.lower() and href != URL_ALVO:
-                
-                lista_vagas.append({
-                    'titulo': titulo,
-                    'link': href,
-                    'fonte': 'ConcursosBrasil'
-                })
 
-        logging.info(f"✅ Fonte Extra: {len(lista_vagas)} vagas encontradas.")
-        return lista_vagas
-
-    except Exception as e:
-        erro = f"Erro no Scraper Extra: {e}"
-        print(f"❌ {erro}")
-        registrar_log(erro, "ERRO SCRAPER EXTRA")
-        return []
+def ja_publicada(vaga, abertas):
+    """
+    O mesmo concurso já veio do PCI? Compara o órgão ou, quando o nome muda entre os
+    sites (PMERJ e SEPM), um número de vagas alto o bastante para não ser coincidência.
+    O número também pode ser a soma: o PCI separa os editais que o outro site junta.
+    """
+    nomes = _nomes(vaga["orgao"])
+    if any(nomes & _nomes(orgao) for orgao, _ in abertas):
+        return True
+    somas = Counter()
+    for orgao, vagas in abertas:
+        somas[orgao] += vagas or 0
+    return (vaga["vagas"] or 0) >= 20 and vaga["vagas"] in {*somas.values(), *(vagas for _, vagas in abertas)}

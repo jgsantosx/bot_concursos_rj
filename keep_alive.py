@@ -17,5 +17,6 @@ def run():
     app.run(host='0.0.0.0', port=port)
 
 def keep_alive():
-    t = Thread(target=run)
+    # daemon: não segura o processo aberto quando o bot é encerrado
+    t = Thread(target=run, daemon=True)
     t.start()
