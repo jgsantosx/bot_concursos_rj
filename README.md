@@ -97,7 +97,17 @@ GEMINI_API_KEY=sua_chave_do_gemini
 DATABASE_URL=postgresql://usuario:senha@host/banco
 ```
 
-Opcionais: `GEMINI_MODEL` troca o modelo (veja os disponíveis com `python verificar_modelos.py`) e `ANALISES_POR_DIA` muda o teto diário de análises da IA (padrão: 300).
+| Variável | Obrigatória | Para que serve |
+| --- | --- | --- |
+| `TELEGRAM_TOKEN` | Sim | Token do bot, do @BotFather |
+| `CHAT_ID` | Sim | Chat do dono do bot: dá acesso ao `/admin`. `TELEGRAM_CHAT_ID` também é aceito |
+| `GEMINI_API_KEY` | Sim | Chave da API do Google Gemini |
+| `DATABASE_URL` | Sim | PostgreSQL (ex.: Neon) |
+| `GEMINI_MODEL` | Não | Troca o modelo (veja os disponíveis com `python verificar_modelos.py`) |
+| `ANALISES_POR_DIA` | Não | Teto diário de análises da IA (padrão: 300) |
+| `PORT` e `RENDER_EXTERNAL_URL` | Não | O Render define as duas; o bot usa no keep-alive |
+
+Se faltar uma obrigatória, o bot não sobe e diz qual falta.
 
 E rode:
 
@@ -122,7 +132,24 @@ Em `config/settings.py` ficam os estados, as áreas, o intervalo entre coletas, 
 
 ## Deploy no Render
 
-A cada `git push` na `main`, o Render instala as dependências e reinicia o bot. Configure as mesmas variáveis do `.env` no painel do Render. As variáveis `PORT` e `RENDER_EXTERNAL_URL` o próprio Render define, e o bot usa as duas para o keep-alive.
+A cada `git push` na `main`, o Render instala as dependências e reinicia o bot. Configuração do serviço (web service):
+
+| Item | Valor |
+| --- | --- |
+| Build command | `pip install -r requirements.txt` |
+| Start command | `python main.py` |
+| Health check path | `/` (o bot não tem `/health`) |
+| Variáveis | As mesmas do `.env`, mais `PYTHON_VERSION=3.13.14` |
+| Não definir | `PORT` e `RENDER_EXTERNAL_URL` (o Render cria as duas) |
+
+`PYTHON_VERSION` precisa da versão completa. Sem ela, serviços novos usam o padrão do Render, uma versão em que o bot não foi validado.
+
+Comportamentos do Render a conhecer (documentação do Render, consultada em 27/11/2026):
+
+- **Health check:** `/` responde enquanto o servidor HTTP estiver de pé, mesmo que o bot do Telegram tenha parado.
+- **Deploy sem downtime = duas cópias por um tempo.** A antiga continua rodando até a nova ficar no ar. Nesse intervalo (1 a 2 min) é normal ver erros `Conflict` do Telegram no log; a trava no banco impede coleta dupla.
+- **Encerramento:** o Render manda SIGTERM e, 30 s depois, SIGKILL.
+- **Plano Free:** o serviço é suspenso após 15 min sem tráfego de entrada (o bot faz auto-ping na própria URL a cada 10 min), e o Render pode reiniciar o serviço a qualquer momento.
 
 ## Estrutura
 
